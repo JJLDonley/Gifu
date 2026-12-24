@@ -145,6 +145,11 @@ static void engine_status_widget(Ui *ui, const Sexpr *node, LayoutCtx *ctx) {
                 dot = c->danger;
                 text_color = c->danger;
                 text = app_tr(app, "label.no_engine_play", "No engine to play");
+            } else if (app->review_paused_engine && app->review_job) {   // the game review's KataGo runs in the engine's place
+                dot = (Color){ 67, 160, 71, 255 };
+                pulse = true;
+                text = name.len ? arena_format(&ui->frame, SV_FMT " · " SV_FMT, SV_ARG(name), SV_ARG(app_tr(app, "review.running", "Reviewing")))
+                                : app_tr(app, "review.running", "Reviewing");
             }
             break;
     }

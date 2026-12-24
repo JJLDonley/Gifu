@@ -42,3 +42,8 @@ __pycache__/
 /review/
 /research_notes/
 /reports/
+
+# GoRanks is its own git repository (C:\Gifu\GoRanks, the user's choice 2026-12-02)
+/GoRanks/
+# the GoRanks review tools and model files Gifu runs (made by GoRanks' package_gifu.sh): never in this repository
+/goranks/

@@ -6,6 +6,8 @@
 #include <string.h>
 
 int gifu_sinflate(void *out, int cap, const void *in, int size);   // third_party/sinfl (renamed)
+int gifu_deflate_bound(int size);                                   // third_party/sdefl (src/third_party_impl.c)
+int gifu_deflate(void *out, const void *in, int size, int level);
 
 static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -78,6 +80,27 @@ void gzip_compress_stored(StringView in, String *out) {
         string_push(out, sv_from_parts(in.data + pos, n));
         pos += n;
     } while (pos < in.len);
+    push_u32le(out, crc32_update(0, in));
+    push_u32le(out, (u32)in.len);
+}
+
+void gzip_compress(StringView in, String *out) {
+    if (in.len <= 0 || in.len > (isize)(64u << 20)) {   // nothing to gain, or past what gzip_decompress reads back
+        gzip_compress_stored(in, out);
+        return;
+    }
+    int bound = gifu_deflate_bound((int)in.len);
+    char *buf = malloc((size_t)bound);
+    int n = buf ? gifu_deflate(buf, in.data, (int)in.len, 6) : -1;
+    if (n <= 0) {
+        free(buf);
+        gzip_compress_stored(in, out);
+        return;
+    }
+    static const char header[10] = { 0x1f, (char)0x8b, 8, 0, 0, 0, 0, 0, 0, (char)0xff };
+    string_push(out, sv_from_parts(header, 10));
+    string_push(out, sv_from_parts(buf, n));
+    free(buf);
     push_u32le(out, crc32_update(0, in));
     push_u32le(out, (u32)in.len);
 }

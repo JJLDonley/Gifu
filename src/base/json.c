@@ -94,6 +94,16 @@ JsonValue json_array_at(JsonValue v, isize index) {
     return (JsonValue){ yyjson_arr_get(v.val, (usize)index) };
 }
 
+JsonValue json_array_first(JsonValue v) {
+    if (!json_is_array(v)) return (JsonValue){ 0 };
+    return (JsonValue){ yyjson_arr_get_first(v.val) };
+}
+
+JsonValue json_array_next(JsonValue item) {
+    if (!item.val) return (JsonValue){ 0 };
+    return (JsonValue){ unsafe_yyjson_get_next(item.val) };
+}
+
 void json_object_iter_init(JsonValue object, JsonObjectIter *it) {
     memset(it, 0, sizeof(*it));
     if (json_is_object(object)) yyjson_obj_iter_init(object.val, (yyjson_obj_iter *)it->storage);
@@ -107,4 +117,13 @@ bool json_object_iter_next(JsonObjectIter *it, StringView *key, JsonValue *value
     *key = (StringView){ yyjson_get_str(k), (isize)yyjson_get_len(k) };
     value->val = yyjson_obj_iter_get_val(k);
     return true;
+}
+
+void json_write(JsonValue v, String *out) {
+    if (!v.val) return;
+    usize len = 0;
+    char *text = yyjson_val_write(v.val, YYJSON_WRITE_NOFLAG, &len);
+    if (!text) return;
+    string_push(out, sv_from_parts(text, (isize)len));
+    free(text);
 }

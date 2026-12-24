@@ -90,7 +90,7 @@ bool node_accuracy(const GameNode *node, f32 *accuracy) {
     return true;
 }
 
-static MatchRule g_match = { 3, 20.0f };
+static MatchRule g_match = { 361, 20.0f };   // any listed point with >= 20 % of the best's visits
 const MatchRule *match_rule(void) { return &g_match; }
 void match_rule_set(MatchRule rule) {
     g_match.moves = CLAMP(rule.moves, 1, 361);   // any rank; only the candidates KataGo listed can match

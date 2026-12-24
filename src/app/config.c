@@ -42,7 +42,7 @@ static const ConfigField FIELDS[] = {
     BOOL("analysis.on_start", analyze_on_start, 1),
     INT("analysis.interval_cs", analysis_interval_cs, 10, 5, 100),
     INT("analysis.max_candidates", max_candidates, 12, 1, 48),
-    INT("analysis.game_visits", analysis_game_visits, 300, 20, 100000),
+    INT("analysis.game_visits", analysis_game_visits, 1000, 20, 100000),
     INT("analysis.max_visits", analysis_max_visits, 5000, 0, 1000000),
     BOOL("analysis.show_ownership", show_ownership, 0),
     BOOL("analysis.show_human_policy", show_human_policy, 0),
@@ -68,8 +68,6 @@ static const ConfigField FIELDS[] = {
     STR("katago.human_network", katago_human_network, ""),   // file in katago/networks/human
     BOOL("sgf.autosave", sgf_autosave, 0),
     INT("sgf.autosave_seconds", sgf_autosave_seconds, 60, 10, 3600),
-    BOOL("sgf.save_lz", sgf_save_lz, 0),
-    BOOL("sgf.save_kt", sgf_save_kt, 0),
     STR("tsumego.attacker", tsumego_attacker, "auto"),
     STR("tsumego.ko_threats", tsumego_ko_threats, "none"),
     BOOL("updates.check", updates_check, 1),
@@ -100,7 +98,7 @@ static const ConfigField FIELDS[] = {
     // Distribution buckets (edited on the chart): win rate lost in %, points lost.
     STR("report.winrate_limits", report_winrate_limits, "2,5,10,20"),
     // Hawk Eye "Match": one of the top N candidates with at least P% of the best's visits.
-    INT("report.match_moves", report_match_moves, 3, 1, 361),
+    INT("report.match_moves", report_match_moves, 361, 1, 361),   // any point (the user, 2026-11-26)
     FLOAT("report.match_percent", report_match_percent, 20.0, 0.0, 100.0),
     STR("report.score_limits", report_score_limits, "0.5,2,5,10"),
     // Thresholds (Settings -> Thresholds): every cut-off that classifies or hides data.

@@ -55,21 +55,6 @@ bool lz_parse(StringView text, Stone to_play, i32 w, i32 h, NodeEval *out) {
     return out->valid;
 }
 
-String lz_format(const NodeEval *e, Stone to_play, i32 w, i32 h) {
-    f64 stm = to_play == STONE_WHITE ? 1.0 - e->black_winrate : e->black_winrate;
-    f64 stm_score = to_play == STONE_WHITE ? -e->black_score : e->black_score;
-    // Without a score (Leela) the score fields are left out, as Leela Zero writes them.
-    String out = e->no_score ? string_format("Leela %.1f %d\n", (1.0 - stm) * 100.0, e->visits)
-                             : string_format("KataGo %.1f %d %.1f 0.0\n", (1.0 - stm) * 100.0, e->visits, stm_score);
-    if (e->top_count > 0) {
-        char coord[8];
-        point_to_gtp(e->top[0], w, h, coord);
-        if (e->no_score) string_pushf(&out, "move %s visits %d winrate %d prior 0 pv %s", coord, e->visits, (i32)(stm * 10000.0), coord);
-        else string_pushf(&out, "move %s visits %d winrate %d prior 0 scoreMean %.2f pv %s", coord, e->visits, (i32)(stm * 10000.0), stm_score, coord);
-    }
-    return out;
-}
-
 bool kt_parse(const StringView *values, i32 count, i32 w, i32 h, NodeEval *out) {
     *out = (NodeEval){ 0 };
     if (count < 3) return false;
@@ -109,62 +94,4 @@ bool kt_parse(const StringView *values, i32 count, i32 w, i32 h, NodeEval *out) 
     string_free(&b64);
     string_free(&raw);
     return ok && out->valid;
-}
-
-static void pack(StringView raw, String *out) {
-    String gz = { 0 };
-    gzip_compress_stored(raw, &gz);
-    base64_encode(string_sv(&gz), out);
-    string_free(&gz);
-}
-
-void kt_format(const NodeEval *e, i32 w, i32 h, String out[3]) {
-    for (i32 i = 0; i < 3; ++i) out[i] = (String){ 0 };
-    pack(SV(""), &out[0]);   // ownership: not kept
-    pack(SV(""), &out[1]);   // policy: not kept
-    String json = string_from(SV("{\"moves\": {"));
-    if (e->top_count > 0) {
-        char coord[8];
-        point_to_gtp(e->top[0], w, h, coord);
-        string_pushf(&json, "\"%s\": {\"move\": \"%s\", \"order\": 0, \"visits\": %d, \"winrate\": %.6f, \"scoreLead\": %.4f, \"pv\": [\"%s\"]}",
-                     coord, coord, e->visits, (f64)e->black_winrate, (f64)e->black_score, coord);
-    }
-    string_pushf(&json, "}, \"root\": {\"winrate\": %.6f, \"scoreLead\": %.4f, \"visits\": %d}, \"completed\": true}",
-                 (f64)e->black_winrate, (f64)e->black_score, e->visits);
-    pack(string_sv(&json), &out[2]);
-    string_free(&json);
-}
-
-void game_tree_store_interop(GameTree *tree, bool lz, bool kt) {
-    if (!lz && !kt) return;
-    i32 w = game_tree_width(tree), h = game_tree_height(tree);
-    if (kt) game_node_set_prop(tree, tree->root, SV("KTV"), SV("1.0"));
-    GameNode *node = tree->root;
-    while (node) {
-        // KataGo's evaluation for both (KaTrain expects scores); Leela's for LZ[] when
-        // KataGo did not analyse the position.
-        const NodeEval *kata = &node->evals[EVAL_KATAGO], *any = kata->valid ? kata : &node->evals[EVAL_LEELA];
-        if (any->valid) {
-            if (lz) {
-                String text = lz_format(any, node->to_play, w, h);
-                game_node_set_prop(tree, node, SV("LZ"), string_sv(&text));
-                string_free(&text);
-            }
-            if (kt && kata->valid) {
-                String parts[3];
-                kt_format(kata, w, h, parts);
-                game_node_remove_prop(tree, node, SV("KT"));
-                for (i32 i = 0; i < 3; ++i) {
-                    game_node_add_prop_value(tree, node, SV("KT"), string_sv(&parts[i]));
-                    string_free(&parts[i]);
-                }
-            }
-        }
-        if (node->first_child) {
-            node = node->first_child;
-            continue;
-        }
-        while (node && !node->next_sibling) node = node->parent;
-        if (node) node = node->next_sibling;
-    }
 }

@@ -98,8 +98,6 @@
     (bool sgf.autosave :label settings.autosave :fallback "Save games automatically (with their analysis)")
     (number sgf.autosave_seconds :step 10 :format "%.0f s" :label settings.autosave_seconds :fallback "Save analysis changes at most every")
     ;; Saved games also carry the analysis in other programs' formats.
-    (bool sgf.save_lz :label settings.save_lz :fallback "Also save analysis for Lizzie / LizzieYzy (LZ)")
-    (bool sgf.save_kt :label settings.save_kt :fallback "Also save analysis for KaTrain (KT)")
     ;; Analysis -> Tsumego frame (F).
     (choice tsumego.attacker :columns 3 :label settings.tsumego_attacker :fallback "Tsumego frame: attacker"
       (option auto "Detect")
@@ -123,7 +121,7 @@
     (number estimate.likely_pct :min 0 :max 100 :step 5 :format "%.0f %" :label settings.estimate_likely :fallback "Estimate: likely territory from ownership")
     (text report.winrate_limits :placeholder "2,5,10,20" :label settings.winrate_limits :fallback "Win-rate loss levels (%; 3rd = blunder)")
     (text report.score_limits :placeholder "0.5,2,5,10" :label settings.score_limits :fallback "Point loss levels (2nd = mistake colour, 3rd = bad)")
-    (number report.match_moves :min 1 :max 32 :step 1 :format "%.0f" :label settings.match_moves :fallback "Match: one of KataGo's top moves")
+    (number report.match_moves :min 1 :max 361 :step 1 :format "%.0f" :label settings.match_moves :fallback "Match: one of KataGo's top moves")
     (number report.match_percent :min 0 :max 100 :step 1 :format "%.0f %" :label settings.match_percent :fallback "Match: with at least this share of the best move's visits")
     (number report.unlikely_pct :min 0 :max 50 :step 0.5 :format "%.1f %" :label settings.unlikely_pct :fallback "Report: a move is unlikely for the rank below")
     (number report.filter_winrate :min 0 :max 100 :step 1 :format "%.0f %" :label settings.filter_winrate :fallback "Mistakes list: win rate lost at least")

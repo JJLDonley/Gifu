@@ -59,11 +59,11 @@ else()
     target_link_libraries(raylib PUBLIC X11 m dl pthread)
 endif()
 
-# Clay + yyjson, and our own builds of raylib's bundled stb_truetype and sinfl
-# (raylib compiles its copies static / exports sinflate: src/third_party_impl.c renames).
-# Only those two headers are exposed: raylib's external/ also holds shims such as a
+# Clay + yyjson, and our own builds of raylib's bundled stb_truetype, sinfl and sdefl
+# (raylib compiles its copies static / exports sinflate and sdeflate: src/third_party_impl.c renames).
+# Only those three headers are exposed: raylib's external/ also holds shims such as a
 # Windows dirent.h that must not shadow the system headers.
-file(COPY ${RAYLIB_SRC}/external/stb_truetype.h ${RAYLIB_SRC}/external/sinfl.h
+file(COPY ${RAYLIB_SRC}/external/stb_truetype.h ${RAYLIB_SRC}/external/sinfl.h ${RAYLIB_SRC}/external/sdefl.h
      DESTINATION ${CMAKE_BINARY_DIR}/vendor_include)
 add_library(third_party_misc STATIC
     third_party/yyjson/src/yyjson.c
@@ -71,7 +71,7 @@ add_library(third_party_misc STATIC
 target_include_directories(third_party_misc SYSTEM PUBLIC
     third_party/clay
     third_party/yyjson/src
-    ${CMAKE_BINARY_DIR}/vendor_include)   # stb_truetype.h, sinfl.h (from raylib)
+    ${CMAKE_BINARY_DIR}/vendor_include)   # stb_truetype.h, sinfl.h, sdefl.h (from raylib)
 target_compile_options(third_party_misc PRIVATE -w)
 
 # ---------------------------------------------------------------------------
@@ -119,6 +119,7 @@ add_library(gifu_core STATIC
     src/core/game_tree.c
     src/core/sgf.c
     src/core/game_report.c
+    src/core/game_review.c
     src/core/tsumego_frame.c
     src/core/estimate.c
     src/core/human_winrate.c
@@ -150,6 +151,7 @@ add_library(gifu_core STATIC
     src/app/updater.c
     src/app/app_updates.c
     src/app/profile_builder.c
+    src/app/review_job.c
     src/app/ai_style.c
     src/app/app_edit.c)
 # The platform layer (src/platform/platform.h): portable parts plus one file per system.
@@ -200,6 +202,7 @@ add_executable(gifu
     src/ui/winrate_graph.c
     src/ui/panels.c
     src/ui/deep_report.c
+    src/ui/review_report.c
     src/ui/theme_editor.c
     src/ui/text_edit.c
     src/ui/stone_anim.c
@@ -285,6 +288,7 @@ if(GIFU_BUILD_TESTS AND EXISTS ${CMAKE_SOURCE_DIR}/tests/test_main.c)
     tests/test_estimate.c
     tests/test_profile.c
     tests/test_style.c
+    tests/test_review.c
     tests/test_platform.c
     tests/test_move_edit.c
         src/ui/theme.c

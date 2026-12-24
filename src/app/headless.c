@@ -66,6 +66,27 @@ static void print_summary(const HeadlessGame *g) {
     free(line);
 }
 
+int headless_regrade(App *app) {
+    const AppOptions *o = &app->options;
+    int failures = 0;
+    String error = { 0 };
+    for (i32 i = 0; i < o->analyze_count; ++i) {
+        StringView path = o->analyze_files[i];
+        String out = o->output_dir.len ? path_join(o->output_dir, path_basename(path)) : string_from(path);
+        if (o->output_dir.len) os_make_dirs(o->output_dir);
+        if (app_review_regrade_file(app, path, string_sv(&out), &error)) {
+            printf("  " SV_FMT " -> %s\n", SV_ARG(path_basename(path)), string_cstr(&out));
+        } else {
+            fprintf(stderr, SV_FMT ": %s\n", SV_ARG(path), string_cstr(&error));
+            failures++;
+        }
+        string_free(&out);
+    }
+    string_free(&error);
+    printf("%s: %d game(s), %d not graded\n", failures ? "DONE WITH ERRORS" : "DONE", o->analyze_count, failures);
+    return failures ? 1 : 0;
+}
+
 int headless_analyze(App *app) {
     const AppOptions *o = &app->options;
     const EngineProfile *profile = pick_profile(app);
@@ -157,7 +178,6 @@ int headless_analyze(App *app) {
             const RankProgress *rp = g->ranks ? rank_batch_progress(g->ranks) : NULL;
             if (rp && rp->failed) fprintf(stderr, SV_FMT ": rank estimate failed: %s\n", SV_ARG(g->path), string_cstr(&rp->error));
             else if (rp) rank_progress_store(rp, g->tree, g->tree->current);
-            game_tree_store_interop(g->tree, app->config.sgf_save_lz, app->config.sgf_save_kt);
             String out = o->output_dir.len ? path_join(o->output_dir, path_basename(g->path)) : string_from(g->path);
             if (o->output_dir.len) os_make_dirs(o->output_dir);
             if (sgf_save_file(g->tree, string_sv(&out))) {

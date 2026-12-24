@@ -395,7 +395,10 @@ static void panel_report(Ui *ui) {
                 isize done = 0, total = 0;
                 i32 rank_done = 0, rank_total = 0;
                 app_game_analysis_progress(app, &done, &total);
-                if (app_game_analysis_running(app)) {
+                StringView reviewing = ui_review_progress_text(ui);
+                if (reviewing.len) {   // a game review: its step too
+                    ui_label_fit(ui, reviewing, FONT_UI, 12, c->text_muted, false);
+                } else if (app_game_analysis_running(app)) {
                     CLAY_TEXT(ui_fmt(ui, SV_FMT " %td / %td", SV_ARG(tr(ui, "label.analyzing", "Analyzing")), done, total),
                               ui_text_style(ui, FONT_UI, 12, c->text_muted));
                 } else if (app_rank_progress(app, &rank_done, &rank_total)) {

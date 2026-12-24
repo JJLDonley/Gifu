@@ -16,6 +16,8 @@
 #include "app/board_sync.h"
 #include "app/profile_builder.h"
 #include "core/move_edit.h"
+#include "core/game_review.h"
+#include "app/review_job.h"
 #include "app/updater.h"
 
 typedef struct AppOptions {
@@ -39,6 +41,7 @@ typedef struct AppOptions {
     StringView output_dir;           // --out
     bool headless;                   // no window, no interactive engine
     bool rank;                       // --rank: estimate ranks of analyze_files instead
+    bool regrade;                    // --regrade: grade analyze_files again from the analysis they hold
     StringView region;               // --region A1:G7 (tsumego focus)
     StringView capture;              // --capture FILE.png: save a screen capture (headless)
     bool window_pos_set;             // --window-pos X,Y
@@ -147,6 +150,25 @@ typedef struct App {
     bool human_available;       // some available profile has a human network (set when profiles load)
     bool flash_running;
     u32 flash_serial;
+
+    // Game review (GoRanks, app.c): Analyze game runs the review tool when <root>/goranks
+    // is installed. One KataGo analysis gives the evaluations and the review.
+    bool review_installed;             // <root>/goranks/bin/game_review exists (checked when the engines load)
+    ReviewJob *review_job;             // the tool, running on the active line
+    i32 review_job_moves;              // ...of this many moves
+    bool review_job_regrade;           // ...from the analysis the game holds: KataGo does not run
+    const GameTree *review_job_tree;   // the line it was started for: its last node, in this game
+    u32 review_job_generation;
+    GameNode *review_job_end;
+    u64 review_job_key;
+    bool review_paused_engine;         // the live engine was stopped to free the GPU for it
+    GameReview review;                 // the active line's review (valid = there is one), read from the game itself
+    u64 review_key;                    // the game it was looked up for...
+    bool review_key_valid;
+    const GameTree *review_tree;       // ...in this tree, at this revision, for the line ending here
+    u32 review_generation;
+    u64 review_revision;
+    const GameNode *review_end;
 
     BoardRegion region;         // tsumego: analysis restricted to this rectangle
 
@@ -321,6 +343,17 @@ bool app_sync_running(const App *app);
 void app_sync_update(App *app);    // every frame
 void app_batch_stop(App *app);
 bool app_game_analysis_running(const App *app);
+// The GoRanks review of the active line (made by Analyze game, kept in the game itself: its
+// file holds it), or NULL. Its evaluations are on the line's nodes.
+const GameReview *app_review(App *app);
+// The review's turn a node of the reviewed line is (the position after that many moves), else -1.
+i32 app_review_turn(App *app, const GameNode *node);
+// --regrade: the game in `path` is graded again from the analysis its file holds (KataGo does not run) and
+// written to `out` (may be `path`). False: `error` says why, and nothing is written.
+bool app_review_regrade_file(App *app, StringView path, StringView out, String *error);
+// The review being made: its step and the seconds since it started (false: none is running).
+bool app_review_progress(const App *app, ReviewStage *stage, f64 *seconds);
+bool app_review_profiling(const App *app);   // the review's KataGo is answering for the human SL network, not searching
 // Progress of the running whole-game analysis (positions done / total).
 void app_game_analysis_progress(const App *app, isize *done, isize *total);
 

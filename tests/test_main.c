@@ -39,6 +39,7 @@ void register_update_tests(void);
 void register_estimate_tests(void);
 void register_profile_tests(void);
 void register_style_tests(void);
+void register_review_tests(void);
 void register_platform_tests(void);
 void register_move_edit_tests(void);
 void register_capture_linux_tests(void);
@@ -64,6 +65,7 @@ int main(int argc, char **argv) {
     register_estimate_tests();
     register_profile_tests();
     register_style_tests();
+    register_review_tests();
     register_platform_tests();
     register_move_edit_tests();
     register_capture_linux_tests();

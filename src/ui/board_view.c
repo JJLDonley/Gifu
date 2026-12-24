@@ -210,27 +210,60 @@ static void format_visits(char *out, usize n, i32 visits) {
     else snprintf(out, n, "%d", visits);
 }
 
-static void draw_ownership(Ui *ui, const BoardGeometry *g, const AnalysisSnapshot *a, const Board *board) {
+// One point's ownership mark. own: -1 (White's) .. 1 (Black's).
+static void draw_ownership_mark(Ui *ui, const BoardGeometry *g, const Board *board, i32 x, i32 y, f32 own) {
     const ThemeColors *c = &ui->theme->colors;
+    f32 mag = fminf(1.0f, fabsf(own));
+    if (mag * 100.0f < ui->app->config.ownership_min_pct) return;
+    Stone stone = (Stone)board->cells[y * g->width + x];
+    Stone owner = own > 0 ? STONE_BLACK : STONE_WHITE;
+    if (stone != STONE_EMPTY && stone == owner) return;   // alive stone: no marker
+    f32 s = g->cell * (stone != STONE_EMPTY ? 0.32f : 0.42f) * (0.55f + 0.45f * mag);
+    Vector2 p = point_center(g, (Point){ (i8)x, (i8)y });
+    Color fill = owner == STONE_BLACK ? c->black_stone : c->white_stone;
+    DrawRectangleRec((Rectangle){ p.x - s * 0.5f, p.y - s * 0.5f, s, s }, color_with_alpha(fill, 0.25f + 0.6f * mag));
+    if (owner == STONE_WHITE) {
+        DrawRectangleLinesEx((Rectangle){ p.x - s * 0.5f, p.y - s * 0.5f, s, s }, 1.0f, color_with_alpha(c->white_stone_edge, 0.5f * mag));
+    }
+}
+
+static void draw_ownership(Ui *ui, const BoardGeometry *g, const AnalysisSnapshot *a, const Board *board) {
     for (i32 y = 0; y < g->height; ++y) {
         for (i32 x = 0; x < g->width; ++x) {
-            i32 i = y * g->width + x;
-            f32 own = a->ownership[i];
-            if (a->to_play == STONE_WHITE) own = -own;   // -> Black's perspective
-            f32 mag = fminf(1.0f, fabsf(own));
-            if (mag * 100.0f < ui->app->config.ownership_min_pct) continue;
-            Stone stone = (Stone)board->cells[i];
-            Stone owner = own > 0 ? STONE_BLACK : STONE_WHITE;
-            if (stone != STONE_EMPTY && stone == owner) continue;   // alive stone: no marker
-            f32 s = g->cell * (stone != STONE_EMPTY ? 0.32f : 0.42f) * (0.55f + 0.45f * mag);
-            Vector2 p = point_center(g, (Point){ (i8)x, (i8)y });
-            Color fill = owner == STONE_BLACK ? c->black_stone : c->white_stone;
-            DrawRectangleRec((Rectangle){ p.x - s * 0.5f, p.y - s * 0.5f, s, s }, color_with_alpha(fill, 0.25f + 0.6f * mag));
-            if (owner == STONE_WHITE) {
-                DrawRectangleLinesEx((Rectangle){ p.x - s * 0.5f, p.y - s * 0.5f, s, s }, 1.0f, color_with_alpha(c->white_stone_edge, 0.5f * mag));
-            }
+            f32 own = a->ownership[y * g->width + x];
+            draw_ownership_mark(ui, g, board, x, y, a->to_play == STONE_WHITE ? -own : own);   // -> Black's perspective
         }
     }
+}
+
+// ---- The game review's marks ------------------------------------------------------------------------
+// Where no engine is analysing the position, a reviewed game shows what its review holds for
+// it: KataGo's ownership, its best move and the other good moves (20 %+ of the best move's
+// visits). The move played next is the branch dot.
+
+static void draw_review_ownership(Ui *ui, const BoardGeometry *g, const GameReview *review, i32 turn, const Board *board) {
+    const i8 *own = game_review_own(review, turn);
+    if (!own || review->size != g->width || review->size != g->height) return;
+    for (i32 y = 0; y < g->height; ++y) {
+        for (i32 x = 0; x < g->width; ++x) draw_ownership_mark(ui, g, board, x, y, (f32)own[y * g->width + x] / 100.0f);
+    }
+}
+
+static void draw_review_moves(Ui *ui, const BoardGeometry *g, const GameReview *review, i32 turn, const Board *board) {
+    const ThemeColors *c = &ui->theme->colors;
+    if (review->size != g->width || review->size != g->height) return;
+    const ReviewTurn *t = &review->turns[turn];
+    const ReviewMove *next = game_review_move(review, turn + 1);
+    Point best = next ? next->best : t->has_eval && t->eval.top_count > 0 ? t->eval.top[0] : POINT_PASS;
+    f32 r = g->cell * 0.47f;
+    for (i32 i = 0; i < t->good_count; ++i) {
+        if (point_eq(t->good[i], best) || !board_contains(board, t->good[i]) || board_at(board, t->good[i]) != STONE_EMPTY) continue;
+        DrawCircleV(point_center(g, t->good[i]), r, color_with_alpha(c->candidate_good, 0.88f));
+    }
+    if (point_is_pass(best) || !board_contains(board, best) || board_at(board, best) != STONE_EMPTY) return;
+    Vector2 p = point_center(g, best);
+    DrawCircleV(p, r, color_with_alpha(c->candidate_best, 0.88f));
+    DrawRing(p, r - fmaxf(1.5f, r * 0.10f), r + 0.5f, 0, 360, 48, color_lerp(c->candidate_best, BLACK, 0.35f));
 }
 
 static Color candidate_color(const ThemeColors *c, const Candidate *cand, i32 max_visits, bool best) {
@@ -608,6 +641,11 @@ static void draw_board(void *user, Rectangle bounds) {
     // (Also none while marking up: the marks stay readable.)
     const AnalysisSnapshot *analysis = app->analysis_valid && !app_hints_hidden(app) && !ui->markup_mode ? app->analysis : NULL;
     if (analysis && app->config.show_ownership && analysis->has_ownership) draw_ownership(ui, &g, analysis, board);
+    // The game review's marks: where the engine is not analysing.
+    bool live = app->analysis_enabled && app->main.engine != NULL;
+    const GameReview *review = !analysis && !live && !app_hints_hidden(app) && !ui->markup_mode ? app_review(app) : NULL;
+    i32 review_turn = review ? app_review_turn(app, node) : -1;
+    if (review_turn >= 0 && app->config.show_ownership) draw_review_ownership(ui, &g, review, review_turn, board);
 
     // Stones: newly placed ones ease in (slight overshoot), removed ones fade out.
     f32 r = g.cell * 0.48f;
@@ -684,6 +722,7 @@ static void draw_board(void *user, Rectangle bounds) {
         }
         f32 fade = anim_towards(&ui->anim, CANDIDATE_KEY, analysis ? 1.0f : 0.0f, 10.0f, 0.0f);
         if (analysis && app->config.show_candidates && fade > 0.01f) draw_candidates(ui, &g, analysis, board, fade);
+        if (review_turn >= 0 && app->config.show_candidates) draw_review_moves(ui, &g, review, review_turn, board);
         if (app->config.show_human_policy && !app_hints_hidden(app) && !ui->markup_mode && app_human_policy_for(app, node)) draw_human_policy(ui, &g, app->human_policy, analysis, board);
         // Ghost stone under the cursor: appears and disappears at once (a fade leaves
         // a trail of half-visible stones behind the moving cursor).

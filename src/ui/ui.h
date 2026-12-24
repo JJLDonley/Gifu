@@ -134,6 +134,12 @@ typedef struct Ui {
     bool deep_report_editing;   // the Deep report's Edit button: its settings shown as inputs
     i32 profile_tab;
     i32 deep_report_filter;   // All moves tab: bit 0 Black, bit 1 White, bit 2 losses >= 2 points
+    // The Deep report's other half, the game review (review_report.c).
+    bool deep_report_hawk;    // the Hawk Eye half is shown (else the game review, when the game has one or GoRanks is installed)
+    i32 review_tab;
+    i32 review_phase;         // Phases tab: ReviewPhase
+    i32 review_side;          // Area chart tab: 0 Black, 1 White
+    i32 review_sort[3];       // Problem moves (Black, White) and All moves: 0 = as listed, else +/-(column + 1), minus = downwards
     ThemeEditor theme_editor;
     LayoutEditor layout_editor;
     i32 form_tab;          // selected section of a tabbed form (Settings)
@@ -293,6 +299,8 @@ void ui_label(Ui *ui, StringView text, FontRole role, f32 size, Color color);
 void ui_label_fit(Ui *ui, StringView text, FontRole role, f32 size, Color color, bool elide_left);
 void ui_stone_dot(Ui *ui, Stone color);   // small stone marker (panels.c)
 void deep_report_dialog(Ui *ui);          // deep_report.c
+// A game review being made: "Reviewing 87 / 194 · 2:13", then its last steps by name (empty when none is). review_report.c
+StringView ui_review_progress_text(Ui *ui);
 void profile_dialog_body(Ui *ui, void *user);   // deep_report.c: the user's profile
 // Inserts line breaks so text fits max_width: breaks at spaces for Latin
 // words and between any two characters of CJK text. Result lives in the frame arena.

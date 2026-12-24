@@ -22,6 +22,7 @@ static void usage(void) {
             "               [--screenshot out.png [--delay SECONDS]] [--verbose]\n"
             "       gifu --analyze FILE.sgf... [--out DIR] [--engine ID] [--set analysis.game_visits=N]\n"
             "       gifu --rank FILE.sgf...   (estimate player ranks with the human SL network)\n"
+            "       gifu --regrade FILE.sgf... [--out DIR]   (grade games again from the analysis saved in their files)\n"
             "       gifu --update [--channel stable|prerelease]   (install the newest release)\n"
             "       gifu --version\n"
             "       gifu --profile [--set profile.names=A,B --set profile.folder=DIR]   (build and print the profile)\n"
@@ -62,8 +63,9 @@ static bool parse_args(int argc, char **argv, AppOptions *opts) {
         else if (sv_eq(a, SV("--install")) && has_value) opts->install = sv(argv[++i]), opts->headless = true;
         else if (sv_eq(a, SV("--backend")) && has_value) opts->install_backend = sv(argv[++i]);
         else if (sv_eq(a, SV("--install-dir")) && has_value) opts->install_dir = sv(argv[++i]);
-        else if (sv_eq(a, SV("--analyze")) || sv_eq(a, SV("--rank"))) {
+        else if (sv_eq(a, SV("--analyze")) || sv_eq(a, SV("--rank")) || sv_eq(a, SV("--regrade"))) {
             opts->rank = sv_eq(a, SV("--rank"));
+            opts->regrade = sv_eq(a, SV("--regrade"));
             // All following non-option arguments are SGF files.
             while (i + 1 < argc && argv[i + 1][0] != '-' && opts->analyze_count < (i32)countof(opts->analyze_files)) {
                 opts->analyze_files[opts->analyze_count++] = sv(argv[++i]);
@@ -150,6 +152,7 @@ int main(int argc, char **argv) {
                    : options.update      ? headless_update(app)
                    : options.profile     ? headless_profile(app)
                    : options.rank        ? headless_rank(app)
+                   : options.regrade     ? headless_regrade(app)
                                          : headless_analyze(app);
         app_shutdown(app);
         free(app);

@@ -8,6 +8,8 @@
 int headless_analyze(App *app);
 // --install engine,network,human [--backend ID] [--install-dir DIR]
 int headless_install(App *app);
+// --regrade FILE.sgf... [--out DIR]: grades each game again from the analysis its file holds and writes the new review into it.
+int headless_regrade(App *app);
 // --rank FILE.sgf...: human-network rank estimate per player.
 int headless_rank(App *app);
 // --capture OUT.png [--capture-area X,Y,W,H]: one screen capture (tests the capture backend).

@@ -22,4 +22,6 @@ NODISCARD bool sha256_file_hex(StringView path, char out[65]);   // false if unr
 // gzip (RFC 1952). Writing uses stored deflate blocks (no compression): valid
 // for every reader, and the payloads here are small.
 void gzip_compress_stored(StringView bytes, String *out);
+// The same container, compressed (deflate): for the analysis a game file carries.
+void gzip_compress(StringView bytes, String *out);
 NODISCARD bool gzip_decompress(StringView gz, String *out);

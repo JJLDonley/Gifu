@@ -50,16 +50,6 @@ static void test_katrain_kt(void) {
     Point d4, c3;
     CHECK(point_from_gtp(SV("D4"), 19, 19, &d4) && point_from_gtp(SV("C3"), 19, 19, &c3));
     CHECK(point_eq(e.top[0], d4) && point_eq(e.top[1], c3));   // by "order", not by key
-    // Our KT round-trips.
-    String parts[3];
-    kt_format(&e, 19, 19, parts);
-    StringView ours[3] = { string_sv(&parts[0]), string_sv(&parts[1]), string_sv(&parts[2]) };
-    NodeEval f;
-    CHECK(kt_parse(ours, 3, 19, 19, &f));
-    CHECK_NEAR(f.black_winrate, 0.46f, 1e-5f);
-    CHECK_EQ(f.visits, 200);
-    CHECK(f.top_count == 1 && point_eq(f.top[0], d4));
-    for (i32 i = 0; i < 3; ++i) string_free(&parts[i]);
     CHECK(!kt_parse(values, 2, 19, 19, &e));
 }
 
@@ -72,27 +62,19 @@ static void test_lizzie_lz(void) {
     CHECK_NEAR(e.black_score, -1.5f, 1e-4f);
     CHECK_EQ(e.visits, 1200);
     CHECK_EQ(e.top_count, 2);
-    String text = lz_format(&e, STONE_WHITE, 19, 19);
-    NodeEval f;
-    CHECK(lz_parse(string_sv(&text), STONE_WHITE, 19, 19, &f));
-    CHECK_NEAR(f.black_winrate, 0.454f, 1e-3f);
-    CHECK_NEAR(f.black_score, -1.5f, 1e-2f);
-    CHECK_EQ(f.visits, 1200);
-    string_free(&text);
 
-    // Loading: LZ / KT become evaluations; saving writes them back (and KTV on the root).
+    // Loading: LZ becomes an evaluation. Saving keeps the game's own LZ[] as it was read and adds none.
     SgfError err;
     GameTree *t = sgf_parse(SV("(;GM[1]SZ[19];B[pd]LZ[KataGo 45.4 300 1.5 0.0\nmove dp visits 300 winrate 5460 pv D4];W[dp])"), &err);
     CHECK(t != NULL);
     GameNode *b1 = t->root->first_child;
     CHECK(b1->eval.valid);
     CHECK_NEAR(b1->eval.black_winrate, 0.454f, 1e-4f);
-    game_tree_store_interop(t, true, true);
     String sgf = sgf_write(t);
-    CHECK(sv_find(string_sv(&sgf), SV("KTV[1.0]")) > 0);
-    CHECK(sv_find(string_sv(&sgf), SV("KT[")) > 0);
+    CHECK(sv_find(string_sv(&sgf), SV("KT[")) < 0 && sv_find(string_sv(&sgf), SV("KTV[")) < 0);
     GameTree *u = sgf_parse(string_sv(&sgf), &err);
-    CHECK(u && u->root->first_child->eval.valid);
+    CHECK(u && u->root->first_child->eval.valid && !u->root->first_child->next_sibling);
+    CHECK(!u->root->first_child->first_child->eval.valid);   // W[dp] had no analysis and got none
     string_free(&sgf);
     game_tree_free(u);
     game_tree_free(t);

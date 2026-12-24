@@ -8,6 +8,7 @@
 #include "core/estimate.h"
 #include "core/game_report.h"
 #include "platform/line_channel.h"
+#include "platform/process.h"
 #include "base/log.h"
 
 #include <math.h>
@@ -208,6 +209,7 @@ static void stop_engine(App *app) {
 
 static void start_engine(App *app) {
     stop_engine(app);
+    app->review_paused_engine = false;   // whatever paused it: it is starting now
     string_free(&app->main.error);
     StringView wanted = app->options.engine.len ? app->options.engine : string_sv(&app->config.engine);
     if (sv_eq(wanted, SV("none"))) return;
@@ -308,10 +310,13 @@ void app_set_eval_source(App *app, EvalSource source) {
 
 // ---- Whole-game analysis ------------------------------------------------------------------
 
-bool app_game_analysis_running(const App *app) { return app->batch_running || app->flash_running; }
+bool app_game_analysis_running(const App *app) { return app->batch_running || app->flash_running || app->review_job != NULL; }
 
 void app_game_analysis_progress(const App *app, isize *done, isize *total) {
-    if (app->flash_running) {
+    if (app->review_job) {   // positions KataGo has searched: the empty board and one after every move
+        *total = app->review_job_moves + 1;
+        *done = MIN((isize)review_job_positions(app->review_job), *total);
+    } else if (app->flash_running) {
         *done = app->flash_job.received;
         *total = app->flash_job.turns;
     } else {
@@ -418,7 +423,10 @@ static void analyzer_update(App *app) {
     }
 }
 
+static void review_stop(App *app);
+
 void app_batch_stop(App *app) {
+    review_stop(app);
     flash_stop(app);
     if (!app->batch_running) return;
     app->batch_running = false;
@@ -436,9 +444,12 @@ static bool batch_needs(const App *app, const GameNode *node) {
     return !own->valid || own->visits < app->config.analysis_game_visits;
 }
 
+static bool review_start(App *app);
+
 void app_batch_start(App *app) {
     if (!app->main.engine) return;
     app_batch_stop(app);
+    if (review_start(app)) return;  // GoRanks installed: the analysis that also makes the game's review
     if (flash_start(app)) return;   // fast path: KataGo JSON analysis
     enum { MAX_LINE = 4096 };
     GameNode **line = malloc(sizeof(GameNode *) * MAX_LINE);
@@ -465,6 +476,406 @@ static void batch_advance(App *app) {
         app_set_status(app, "Game analysis complete");
         app_batch_stop(app);
     }
+}
+
+// ---- Game review (GoRanks) ------------------------------------------------------------------
+// <root>/goranks holds the GoRanks review tool and its grader (MS7-S-0QP); it is not part of
+// Gifu and Gifu works without it. With it, Analyze game runs the tool on even 19x19 games:
+// KataGo's b18 network and the human SL network search every position (analysis.game_visits
+// a move), the tool grades the game and writes review.json. The review and KataGo's full
+// analysis are then put in the game itself (core/game_review.h: CGV, CGD, CGM, CGA) and the
+// game is saved, so the game's file is all there is: no review is kept anywhere else. A game
+// that holds its analysis at the asked visits is graded again from it, without KataGo. The
+// evaluations go on the game's nodes too, so the graph and the reports read the same
+// analysis. The tool works in <config_dir>/review-work, which is removed when the review is
+// in the game.
+
+enum { REVIEW_MAX_TURNS = 4096 };
+
+static void autosave_now(App *app);
+
+static String review_work_file(const App *app, const char *name) {
+    String dir = path_join(string_sv(&app->config_dir), SV("review-work"));
+    if (!name) return dir;
+    String path = path_join(string_sv(&dir), sv(name));
+    string_free(&dir);
+    return path;
+}
+
+// The line that ends at `end`, as game_review_line reads the active one (`line` and `turns`:
+// REVIEW_MAX_TURNS each). False: `end` is no longer in the tree, or the line is not a game the review reads.
+static bool review_line_to(const GameTree *tree, GameNode *end, GameNode **line, GameNode **turns, isize *turn_count, u64 *key) {
+    isize depth = 0;
+    for (const GameNode *n = end; n; n = n->parent, ++depth) {
+        if (!n->parent) {
+            if (n != tree->root) return false;
+            continue;
+        }
+        bool linked = false;
+        for (const GameNode *c = n->parent->first_child; c && !linked; c = c->next_sibling) linked = c == n;
+        if (!linked) return false;   // removed from the game
+    }
+    if (depth > REVIEW_MAX_TURNS) return false;
+    isize i = depth;
+    for (GameNode *n = end; n; n = n->parent) line[--i] = n;
+    return game_review_line(tree, line, depth, turns, REVIEW_MAX_TURNS, turn_count, key);
+}
+
+static String review_program(const App *app) {
+    String name = string_format("goranks/bin/game_review%s", os_executable_suffix());
+    String path = path_join(string_sv(&app->root_dir), string_sv(&name));
+    string_free(&name);
+    return path;
+}
+
+// The grader is fitted to KataGo's b18 network: the profile's own network when it is
+// one, else the b18 file (the last by name) in the same folder. Empty: there is none.
+static String review_network(const EngineProfile *profile) {
+    StringView b18 = SV("b18c384nbt"), model = string_sv(&profile->model), dir = path_dirname(model);
+    if (sv_find(path_basename(model), b18) >= 0) return string_from(model);
+    String best = { 0 };
+    StringVec names = { 0 };
+    if (os_list_dir(dir, &names)) {
+        vec_foreach(String, n, &names) {
+            StringView name = string_sv(n);
+            if (sv_find(name, b18) < 0 || sv_find(name, SV("human")) >= 0 || !sv_ends_with(name, SV(".gz"))) continue;
+            if (best.len && strcmp(string_cstr(n), string_cstr(&best)) < 0) continue;
+            string_free(&best);
+            best = string_from(name);
+        }
+    }
+    string_vec_free(&names);
+    if (!best.len) return best;
+    String path = path_join(dir, string_sv(&best));
+    string_free(&best);
+    return path;
+}
+
+// A review that was stopped or failed leaves the tool's working folder behind, with KataGo's
+// log of every answer (tens of MB). No review runs when this is called.
+static void review_clean(const App *app) {
+    String work = review_work_file(app, NULL);
+    if (os_dir_exists(string_sv(&work))) os_remove_tree(string_sv(&work));
+    string_free(&work);
+}
+
+// Why Analyze game goes on without the review (console and log).
+static bool review_skip(App *app, const char *why) {
+    String line = string_format("Game review: %s. Analysing without it.", why);
+    app_log(app, string_sv(&line));
+    log_info("%s", string_cstr(&line));
+    string_free(&line);
+    return false;
+}
+
+static void review_log(void *user, StringView line) {
+    String text = string_format("game_review: " SV_FMT, SV_ARG(line));
+    app_log(user, string_sv(&text));
+    string_free(&text);
+}
+
+static bool review_start(App *app) {
+    if (!app->review_installed) return false;   // Gifu without GoRanks
+    const EngineProfile *profile = app->main.profile;
+    if (!profile || !sv_eq(string_sv(&profile->kind), SV("katago-gtp")) || profile->launcher.len || !profile->analysis_config.len) {
+        return review_skip(app, "it needs a KataGo on this computer with an analysis config");
+    }
+    if (!profile->human_model.len) return review_skip(app, "it needs the human SL network (Engine -> Download engines...)");
+    // The tool runs its own KataGo: it must fit in the process budget (engine.max_processes),
+    // if need be in the main engine's place.
+    i32 others = (app->second.engine != NULL) + (app->opponent.engine != NULL);
+    if (others + 1 > app->config.engine_max_processes) return review_skip(app, "the other engines leave no room for its KataGo (engine.max_processes)");
+    GameNode **line = malloc(sizeof(GameNode *) * REVIEW_MAX_TURNS * 2);
+    if (!line) abort();
+    GameNode **turns = line + REVIEW_MAX_TURNS;
+    isize count = MIN(game_tree_active_line(app->tree, line, REVIEW_MAX_TURNS), (isize)REVIEW_MAX_TURNS), turn_count = 0;
+    u64 key = 0;
+    if (!game_review_line(app->tree, line, count, turns, REVIEW_MAX_TURNS, &turn_count, &key)) {
+        free(line);
+        return review_skip(app, "it reads even 19x19 games");
+    }
+    String network = review_network(profile);
+    if (!network.len) {
+        free(line);
+        return review_skip(app, "it needs KataGo's b18 network (kata1-b18c384nbt-...) in the networks folder");
+    }
+    String dir = review_work_file(app, NULL), sgf_path = review_work_file(app, "game.sgf"), saved_path = review_work_file(app, "saved.jsonl.gz");
+    String program = review_program(app);
+    String sgf = game_review_sgf(app->tree, turns, turn_count);
+    // The game holds its analysis at these visits: it is graded from that, KataGo does not run.
+    String saved = { 0 };
+    i32 saved_visits = 0;
+    bool regrade = game_review_raw(turns, turn_count, key, &saved, &saved_visits) && saved_visits == app->config.analysis_game_visits;
+    GameNode *end = line[count - 1];
+    free(line);
+    line_channel_wait_reapers(4000);   // a review just stopped may still hold files in the working folder
+    review_clean(app);
+    bool written = os_make_dirs(string_sv(&dir)) && os_write_file(string_sv(&sgf_path), string_sv(&sgf)) &&
+                   (!regrade || os_write_file(string_sv(&saved_path), string_sv(&saved)));
+    string_free(&sgf);
+    string_free(&saved);
+    bool started = false;
+    if (!written) {
+        review_skip(app, "its folder in the settings folder cannot be written");
+    } else {
+        bool paused = !regrade && app->main.engine && others + 2 > app->config.engine_max_processes;
+        if (!regrade) {
+            if (app->rank_batch || app->rank_slot == &app->main) app_rank_stop(app);
+            batch_analyzer_destroy(app->analyzer);   // its GPU memory goes to the review's KataGo
+            app->analyzer = NULL;
+            if (paused) stop_engine(app);
+            line_channel_wait_reapers(4000);   // an engine still shutting down holds the GPU
+        }
+        // The user's KataGo settings (Settings -> KataGo), as for every game analysis.
+        KataGoTuning tuning = app_katago_tuning(app);
+        String overrides = { 0 };
+        katago_tuning_overrides(&tuning, true, string_sv(&profile->program), &overrides);   // ",key=value,..."
+        ReviewJobSpec spec = {
+            .program = string_sv(&program), .out_dir = string_sv(&dir), .raw = regrade ? string_sv(&saved_path) : SV(""),
+            .sgf = string_sv(&sgf_path), .katago = string_sv(&profile->program),
+            .model = string_sv(&network), .human_model = string_sv(&profile->human_model), .config = string_sv(&profile->analysis_config),
+            .overrides = sv_drop(string_sv(&overrides), overrides.len ? 1 : 0), .visits = app->config.analysis_game_visits,
+        };
+        String err = { 0 };
+        app->review_job = review_job_start(&spec, &err);
+        string_free(&overrides);
+        started = app->review_job != NULL;
+        if (started) {
+            app->review_paused_engine = paused;
+            app->review_job_moves = (i32)turn_count - 1;
+            app->review_job_regrade = regrade;
+            app->review_job_tree = app->tree;
+            app->review_job_generation = app->tree_generation;
+            app->review_job_end = end;
+            app->review_job_key = key;
+            app->batch_restore_analysis = false;
+            if (!paused && !regrade) {   // the live engine stays: give the GPU to the review until it is done
+                app->batch_restore_analysis = app->analysis_enabled;
+                app_set_analysis(app, false);
+            }
+            if (regrade) app_set_status(app, "Grading game from its saved analysis (%d moves, %d visits each)", app->review_job_moves, saved_visits);
+            else app_set_status(app, "Reviewing game (%d moves, %d visits each)", app->review_job_moves, app->config.analysis_game_visits);
+        } else {
+            review_skip(app, string_cstr(&err));
+            if (paused) start_engine(app);
+        }
+        string_free(&err);
+    }
+    string_free(&network);
+    string_free(&dir);
+    string_free(&sgf_path);
+    string_free(&program);
+    string_free(&saved_path);
+    return started;
+}
+
+// The tool is gone (finished or stopped). A live engine that kept running analyses again;
+// one that was paused for it is started by review_resume_engine (not here: stop_engine
+// ends a review too, on its way to starting or closing the engine).
+static void review_drop(App *app) {
+    review_job_destroy(app->review_job);
+    app->review_job = NULL;
+    if (!app->review_paused_engine && app->batch_restore_analysis) app_set_analysis(app, true);
+}
+
+static void review_stop(App *app) {
+    if (!app->review_job) return;
+    review_drop(app);
+    app_set_status(app, "Game review stopped");
+}
+
+static void review_resume_engine(App *app) {
+    if (app->review_paused_engine) start_engine(app);
+}
+
+// The tool is done: its review and its analysis go into the game, on the line the review was started for.
+static bool review_keep(App *app, String *error) {
+    String review_path = review_work_file(app, "review.json"), raw_path = review_work_file(app, app->review_job_regrade ? "saved.jsonl.gz" : "raw.jsonl.gz");
+    String review = { 0 }, raw = { 0 };
+    GameNode **line = malloc(sizeof(GameNode *) * REVIEW_MAX_TURNS * 2);
+    if (!line) abort();
+    GameNode **turns = line + REVIEW_MAX_TURNS;
+    isize turn_count = 0;
+    u64 key = 0;
+    bool ok = false;
+    string_clear(error);
+    if (!os_read_file(string_sv(&review_path), &review) || !os_read_file(string_sv(&raw_path), &raw)) {
+        string_push_cstr(error, "the tool's files cannot be read");
+    } else if (app->tree != app->review_job_tree || app->tree_generation != app->review_job_generation ||
+               !review_line_to(app->tree, app->review_job_end, line, turns, &turn_count, &key) || key != app->review_job_key) {
+        string_push_cstr(error, "the game changed while it ran");
+    } else {
+        ok = game_review_store(app->tree, turns, turn_count, key, string_sv(&review), string_sv(&raw), error);
+    }
+    if (ok) review_clean(app);   // otherwise the folder stays, with the tool's logs, until the next review
+    free(line);
+    string_free(&review);
+    string_free(&raw);
+    string_free(&review_path);
+    string_free(&raw_path);
+    return ok;
+}
+
+bool app_review_regrade_file(App *app, StringView path, StringView out, String *error) {
+    string_clear(error);
+    if (!app->review_installed) {
+        string_push_cstr(error, "the GoRanks tools are not installed");
+        return false;
+    }
+    SgfError se;
+    GameTree *tree = sgf_load_file(path, &se);
+    if (!tree) {
+        string_push_cstr(error, "the file cannot be read as a game");
+        return false;
+    }
+    GameNode **line = malloc(sizeof(GameNode *) * REVIEW_MAX_TURNS * 2);
+    if (!line) abort();
+    GameNode **turns = line + REVIEW_MAX_TURNS;
+    isize count = MIN(game_tree_active_line(tree, line, REVIEW_MAX_TURNS), (isize)REVIEW_MAX_TURNS), turn_count = 0;
+    u64 key = 0;
+    String saved = { 0 }, review = { 0 };
+    i32 visits = 0;
+    bool ok = false;
+    if (!game_review_line(tree, line, count, turns, REVIEW_MAX_TURNS, &turn_count, &key)) {
+        string_push_cstr(error, "not an even 19x19 game");
+    } else if (!game_review_raw(turns, turn_count, key, &saved, &visits)) {
+        string_push_cstr(error, "the file does not hold the game's full analysis");
+    } else {
+        String dir = review_work_file(app, NULL), sgf_path = review_work_file(app, "game.sgf"), saved_path = review_work_file(app, "saved.jsonl.gz");
+        String review_path = review_work_file(app, "review.json"), program = review_program(app);
+        String sgf = game_review_sgf(tree, turns, turn_count), number = string_format("%d", visits);
+        review_clean(app);
+        if (!os_make_dirs(string_sv(&dir)) || !os_write_file(string_sv(&sgf_path), string_sv(&sgf)) || !os_write_file(string_sv(&saved_path), string_sv(&saved))) {
+            string_push_cstr(error, "its folder in the settings folder cannot be written");
+        } else {
+            StringView args[] = { string_sv(&dir), string_sv(&sgf_path), SV("--visits"), string_sv(&number), SV("--raw"), string_sv(&saved_path) };
+            ProcessSpec spec = { string_sv(&program), args, countof(args), SV(""), NULL, 0 };
+            Process *tool = process_spawn(&spec, error);
+            if (tool) {
+                char buffer[4096];
+                String said = { 0 };
+                isize n;
+                while (process_read_stdout(tool, buffer, sizeof(buffer)) > 0) {}   // its progress lines
+                while ((n = process_read_stderr(tool, buffer, sizeof(buffer))) > 0) string_push(&said, (StringView){ .data = buffer, .len = n });
+                i32 code = -1;
+                bool exited = process_wait(tool, -1, &code);
+                process_destroy(tool);
+                if (!exited || code != 0 || !os_read_file(string_sv(&review_path), &review)) {
+                    StringView rest = sv_trim(string_sv(&said)), last = rest;
+                    while (rest.len) last = sv_chop_line(&rest);
+                    string_pushf(error, "the grading failed%s" SV_FMT, last.len ? ": " : "", SV_ARG(last));
+                } else if (game_review_store(tree, turns, turn_count, key, string_sv(&review), string_sv(&saved), error)) {
+                    ok = sgf_save_file(tree, out);
+                    if (!ok) string_push_cstr(error, "the file cannot be written");
+                }
+                string_free(&said);
+            }
+        }
+        if (ok) review_clean(app);
+        string_free(&dir);
+        string_free(&sgf_path);
+        string_free(&saved_path);
+        string_free(&review_path);
+        string_free(&program);
+        string_free(&sgf);
+        string_free(&number);
+    }
+    free(line);
+    string_free(&saved);
+    string_free(&review);
+    game_tree_free(tree);
+    return ok;
+}
+
+static void review_update(App *app) {
+    if (!app->review_job) return;
+    ReviewStage stage = review_job_poll(app->review_job, review_log, app);
+    if (stage != REVIEW_STAGE_DONE && stage != REVIEW_STAGE_FAILED) return;
+    String error = string_from(review_job_error(app->review_job));
+    review_drop(app);
+    review_resume_engine(app);
+    if (stage == REVIEW_STAGE_FAILED) {
+        app_set_status(app, "Game review failed: %s", error.len ? string_cstr(&error) : "see the console (F8)");
+    } else if (!review_keep(app, &error)) {
+        app_set_status(app, "Game review not kept: %s", string_cstr(&error));
+    } else {
+        app->review_key_valid = false;   // read it now
+        app->review_tree = NULL;
+        bool shown = app_review(app) != NULL;
+        // As with every game analysis: with the human network the ranks are estimated too (CGR[]).
+        if (app->main.profile && app->main.profile->human_model.len && !app->rank_job && !app->rank_batch) app_rank_start(app);
+        // The review is part of the game: the game's file gets it now (a game without a file: its auto-save file).
+        autosave_now(app);
+        bool saved = app->autosaved_revision == app->tree->revision;
+        StringView file = path_basename(app->sgf_path.len ? string_sv(&app->sgf_path) : string_sv(&app->autosave_path));
+        if (!saved) app_set_status(app, "Game review complete, but " SV_FMT " cannot be written: save the game to keep it", SV_ARG(file));
+        else if (shown) app_set_status(app, "Game review complete, saved in " SV_FMT, SV_ARG(file));
+        else app_set_status(app, "Game review complete, saved in " SV_FMT " (it shows on the line it was made for)", SV_ARG(file));
+    }
+    string_free(&error);
+}
+
+bool app_review_progress(const App *app, ReviewStage *stage, f64 *seconds) {
+    if (!app->review_job) return false;
+    *stage = review_job_stage(app->review_job);
+    *seconds = review_job_seconds(app->review_job);
+    return true;
+}
+
+// KataGo answers the human SL network's questions in one go, before the first search or after the last.
+bool app_review_profiling(const App *app) {
+    if (!app->review_job || review_job_stage(app->review_job) != REVIEW_STAGE_ANALYSE) return false;
+    i32 searched = review_job_positions(app->review_job);
+    return searched > app->review_job_moves || (searched == 0 && review_job_profiled(app->review_job) > 0);
+}
+
+const GameReview *app_review(App *app) {
+    const GameNode *end = app->tree->current;
+    while (end->first_child) end = end->first_child;
+    if (app->review_tree == app->tree && app->review_generation == app->tree_generation && app->review_revision == app->tree->revision &&
+        app->review_end == end) {
+        return app->review.valid ? &app->review : NULL;
+    }
+    GameNode **line = malloc(sizeof(GameNode *) * REVIEW_MAX_TURNS * 2);
+    if (!line) abort();
+    GameNode **turns = line + REVIEW_MAX_TURNS;
+    isize count = MIN(game_tree_active_line(app->tree, line, REVIEW_MAX_TURNS), (isize)REVIEW_MAX_TURNS), turn_count = 0;
+    u64 key = 0;
+    bool covered = game_review_line(app->tree, line, count, turns, REVIEW_MAX_TURNS, &turn_count, &key);
+    bool same_game = app->review_tree == app->tree && app->review_generation == app->tree_generation;
+    if (!covered || !app->review_key_valid || key != app->review_key || !same_game) {   // another game or line (or none): read it
+        game_review_free(&app->review);
+        app->review_key = key;
+        app->review_key_valid = covered;
+        if (covered) {
+            String err = { 0 };
+            if (!game_review_read(turns, turn_count, key, &app->review, &err) && err.len) log_warn("game review: %s", string_cstr(&err));
+            string_free(&err);
+            // KataGo's search of every position, for the graph and the reports (a deeper stored evaluation stays).
+            bool changed = false;
+            for (isize t = 0; app->review.valid && t < turn_count; ++t) {
+                if (app->review.turns[t].has_eval && game_node_update_eval(app->tree, turns[t], &app->review.turns[t].eval)) changed = true;
+            }
+            if (changed) app_follow_eval_source(app);
+        }
+    }
+    free(line);
+    app->review_tree = app->tree;
+    app->review_generation = app->tree_generation;
+    app->review_revision = app->tree->revision;
+    app->review_end = end;
+    return app->review.valid ? &app->review : NULL;
+}
+
+i32 app_review_turn(App *app, const GameNode *node) {
+    const GameReview *review = app_review(app);
+    if (!review || !node) return -1;
+    const GameNode *on_line = app->review_end;
+    while (on_line && on_line != node) on_line = on_line->parent;
+    if (!on_line) return -1;   // a variation the review does not cover
+    i32 turn = 0;
+    for (const GameNode *n = node; n; n = n->parent) turn += n->has_move;   // a node without a move shows its parent's position
+    return turn < review->turn_count ? turn : -1;
 }
 
 // ---- Second engine (comparison / engine-vs-engine) ----------------------------------------
@@ -1064,6 +1475,7 @@ void app_update(App *app) {
     app_sync_update(app);
     app_updates_update(app);
     analyzer_update(app);
+    review_update(app);
     rank_update(app);
     second_update(app);
     opponent_update(app);
@@ -1372,10 +1784,10 @@ bool app_open_sgf(App *app, StringView path) {
     return true;
 }
 
-// Writes the game and its analysis (CGE[], plus LZ / KT if enabled) to `path`.
+// Writes the game and its analysis to `path`: CGE[] here, the rank estimates (CGR[]) and the
+// game review (CGV, CGD, CGM, CGA) are on the nodes already.
 static bool write_game(App *app, StringView path) {
     game_tree_store_evals(app->tree);   // persist analysis as CGE[] properties
-    game_tree_store_interop(app->tree, app->config.sgf_save_lz, app->config.sgf_save_kt);   // LizzieYzy / KaTrain
     bool ok = sgf_save_file(app->tree, path);
     if (ok) {
         app->autosaved_revision = app->tree->revision;   // nothing left for the auto-save
@@ -1779,10 +2191,16 @@ static bool has_result(const void *c) { return app_result_shown(CAPP(c)); }
 
 static void cmd_game_analysis(void *c) {
     App *app = APP(c);
-    if (app_game_analysis_running(app)) app_batch_stop(app);
-    else app_batch_start(app);
+    if (app_game_analysis_running(app)) {
+        app_batch_stop(app);
+        review_resume_engine(app);   // stopped by hand: the live engine comes back
+    } else {
+        app_batch_start(app);
+    }
 }
 static bool batch_running(const void *c) { return app_game_analysis_running(CAPP(c)); }
+// While the review's KataGo runs in the main engine's place the command still stops it.
+static bool can_game_analysis(const void *c) { return CAPP(c)->main.engine != NULL || CAPP(c)->review_job != NULL; }
 
 static void cmd_second_engine(void *c) { app_second_engine(APP(c), APP(c)->second.engine == NULL); }
 static bool second_running(const void *c) { return CAPP(c)->second.engine != NULL; }
@@ -1859,7 +2277,7 @@ static const CommandDef APP_COMMANDS[] = {
     { "game.score", "Score game", "Score", cmd_score, can_score, NULL },
     { "engine.second", "Second engine", "Second engine", cmd_second_engine, has_engine, second_running },
     { "game.match", "Engine vs engine", "Match", cmd_match, has_engine, in_match },
-    { "analysis.game", "Analyze game", "Analyze game", cmd_game_analysis, has_engine, batch_running },
+    { "analysis.game", "Analyze game", "Analyze game", cmd_game_analysis, can_game_analysis, batch_running },
     { "analysis.rank", "Estimate ranks", "Ranks", cmd_rank, has_human_profile, rank_running },
     { "analysis.tsumego_frame", "Tsumego frame", "Frame", cmd_tsumego_frame, has_stones, NULL },
     { "game.write_result", "Save result", "Save result", cmd_write_result, has_result, NULL },
@@ -1877,6 +2295,9 @@ static void load_engine_profiles(App *app) {
     engine_profiles_from_kv(&engines_kv, &vars, &app->engine_profiles);
     kv_free(&engines_kv);
     app->human_available = engine_profiles_find_human(&app->engine_profiles, SV("")) != NULL;
+    String review_tool = review_program(app);
+    app->review_installed = os_file_exists(string_sv(&review_tool));
+    string_free(&review_tool);
 }
 
 // Every engine process Gifu runs exits (Engine setup replaces their files, which
@@ -2068,7 +2489,8 @@ void app_shutdown(App *app) {
         autosave_now(app);   // nothing is lost on exit
     }
     app_rank_stop(app);
-    stop_engine(app);
+    stop_engine(app);   // also ends a running game review
+    game_review_free(&app->review);
     slot_clear(&app->second);
     string_free(&app->second.error);
     slot_clear(&app->opponent);

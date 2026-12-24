@@ -64,8 +64,6 @@ typedef struct Config {
     i32 report_range, report_range_from, report_range_to;
     bool sgf_autosave;         // save the game (with its analysis) automatically
     i32 sgf_autosave_seconds;  // how often analysis changes are saved (edits: a few seconds after)
-    bool sgf_save_lz;         // also write analysis as LZ[] (Lizzie / LizzieYzy)
-    bool sgf_save_kt;         // also write analysis as KT[] (KaTrain)
     String tsumego_attacker;  // "auto", "black" or "white" (Tsumego frame)
     i32 tsumego_margin;       // empty lines between the problem and the frame's wall
     String sync_capture;         // screen capture backend for board sync: auto, dxgi, gdi, x11, portal, grim, command
