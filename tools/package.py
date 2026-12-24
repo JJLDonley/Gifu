@@ -47,6 +47,17 @@ def keep_leela(preset):
         if os.path.exists(src) and not os.path.exists(dst):
             shutil.copy2(src, dst)
 
+def add_goranks(dest):
+    """The GoRanks review tools (goranks/bin and goranks/models, built by CI from their own
+    repository: .github/workflows/build.yml) go beside the program when they are there."""
+    src = os.path.join(ROOT, "goranks")
+    if not os.path.isdir(os.path.join(src, "bin")):
+        print("goranks/ is not there: packaged without game grading")
+        return
+    for part in ("bin", "models"):
+        shutil.copytree(os.path.join(src, part), os.path.join(dest, "goranks", part))
+    print("+ goranks/ packaged")
+
 def run(*args):
     print("+", " ".join(args), flush=True)
     subprocess.run(args, cwd=ROOT, check=True)
@@ -60,6 +71,7 @@ def package(platform, preset=None):
     stage = os.path.join(DIST, name)
     shutil.rmtree(stage, ignore_errors=True)
     run(CMAKE, "--install", os.path.join(ROOT, "build", preset), "--prefix", stage)
+    add_goranks(stage)
     os.makedirs(os.path.join(stage, "katago", "networks"), exist_ok=True)
     with open(os.path.join(stage, "katago", "PUT_KATAGO_HERE.txt"), "w") as f:
         f.write("Place the KataGo release for your platform here (see README.md and assets/data/engines.kv),\n"
@@ -161,6 +173,7 @@ def package_appimage(pack=True):
     shutil.rmtree(appdir, ignore_errors=True)
     app = os.path.join(appdir, "usr", "lib", "gifu")   # the program finds assets/ next to itself
     run(CMAKE, "--install", os.path.join(ROOT, "build", preset), "--prefix", app)
+    add_goranks(app)
     with open(os.path.join(appdir, "AppRun"), "w") as f:
         f.write('#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "$HERE/usr/lib/gifu/gifu" "$@"\n')
     os.chmod(os.path.join(appdir, "AppRun"), 0o755)

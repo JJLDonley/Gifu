@@ -22,6 +22,8 @@ permissions:
 jobs:
   linux:
     runs-on: ubuntu-24.04
+    env:
+      HAVE_GORANKS: ${{ secrets.GORANKS_DEPLOY_KEY != '' }}
     steps:
       - uses: actions/checkout@v7
       - name: Version from the tag
@@ -36,7 +38,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/apt-debs
-          key: apt-x11-${{ runner.os }}-${{ steps.image.outputs.version }}-v1
+          key: apt-x11-${{ runner.os }}-${{ steps.image.outputs.version }}-v2
       - name: Build tools and X11 headers (GLFW's X11 backend)
         timeout-minutes: 10
         run: |
@@ -47,6 +49,9 @@ jobs:
           for p in x11:libx11-dev xrandr:libxrandr-dev xinerama:libxinerama-dev xcursor:libxcursor-dev xi:libxi-dev xext:libxext-dev; do
             pkg-config --exists "${p%%:*}" || PKGS="$PKGS ${p##*:}"
           done
+          # the GoRanks tools are linked statically: zlib's and liblzma's static libraries
+          [ -f /usr/lib/x86_64-linux-gnu/libz.a ] || PKGS="$PKGS zlib1g-dev"
+          [ -f /usr/lib/x86_64-linux-gnu/liblzma.a ] || PKGS="$PKGS liblzma-dev"
           echo "missing:${PKGS:- nothing}"
           if [ -z "$PKGS" ]; then exit 0; fi
           APT="-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
@@ -95,6 +100,26 @@ jobs:
         with:
           path: leela-prebuilt
           key: leela-${{ runner.os }}-${{ hashFiles('leela/**', 'cmake/*.cmake', 'CMakePresets.json') }}-v1
+      # Game grading (Analysis -> Deep report) is done by the GoRanks tools. They are built from their own
+      # private repository, at the commit named in packaging/goranks.ref, checked (a sample game must be graded
+      # to the very same file on every machine) and packaged as goranks/. Without the key (a fork, a pull
+      # request from one) the package is made without them.
+      - name: GoRanks commit
+        if: env.HAVE_GORANKS == 'true'
+        id: goranks
+        run: echo "ref=$(tr -d ' \r\n' < packaging/goranks.ref)" >> "$GITHUB_OUTPUT"
+      - name: Fetch GoRanks
+        if: env.HAVE_GORANKS == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: JJLDonley/GoRanks
+          ref: ${{ steps.goranks.outputs.ref }}
+          ssh-key: ${{ secrets.GORANKS_DEPLOY_KEY }}
+          path: goranks-src
+          persist-credentials: false
+      - name: Build and check the GoRanks tools
+        if: env.HAVE_GORANKS == 'true'
+        run: sh goranks-src/build_gifu.sh "$PWD" "$PWD/third_party/yyjson/src"
       - name: Build and package (tar.xz, AppImage)
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"   # appimagetool without FUSE on the runner
@@ -109,6 +134,8 @@ jobs:
 
   windows:
     runs-on: windows-latest
+    env:
+      HAVE_GORANKS: ${{ secrets.GORANKS_DEPLOY_KEY != '' }}
     defaults:
       run:
         shell: msys2 {0}
@@ -123,6 +150,10 @@ jobs:
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-xz
+            mingw-w64-ucrt-x86_64-libiconv
+            make
       - name: Version from the tag
         run: tools/ci_version.sh
       - name: Cache third-party downloads
@@ -145,6 +176,26 @@ jobs:
         with:
           path: leela-prebuilt
           key: leela-${{ runner.os }}-${{ hashFiles('leela/**', 'cmake/*.cmake', 'CMakePresets.json') }}-v1
+      # Game grading (Analysis -> Deep report) is done by the GoRanks tools. They are built from their own
+      # private repository, at the commit named in packaging/goranks.ref, checked (a sample game must be graded
+      # to the very same file on every machine) and packaged as goranks/. Without the key (a fork, a pull
+      # request from one) the package is made without them.
+      - name: GoRanks commit
+        if: env.HAVE_GORANKS == 'true'
+        id: goranks
+        run: echo "ref=$(tr -d ' \r\n' < packaging/goranks.ref)" >> "$GITHUB_OUTPUT"
+      - name: Fetch GoRanks
+        if: env.HAVE_GORANKS == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: JJLDonley/GoRanks
+          ref: ${{ steps.goranks.outputs.ref }}
+          ssh-key: ${{ secrets.GORANKS_DEPLOY_KEY }}
+          path: goranks-src
+          persist-credentials: false
+      - name: Build and check the GoRanks tools
+        if: env.HAVE_GORANKS == 'true'
+        run: sh goranks-src/build_gifu.sh "$PWD" "$PWD/third_party/yyjson/src"
       - name: Build and package (zip)
         env:
           GIFU_LEELA_PREBUILT: ${{ github.workspace }}/leela-prebuilt

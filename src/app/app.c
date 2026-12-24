@@ -521,9 +521,15 @@ static bool review_line_to(const GameTree *tree, GameNode *end, GameNode **line,
     return game_review_line(tree, line, depth, turns, REVIEW_MAX_TURNS, turn_count, key);
 }
 
+// The GoRanks tools come with the program, in goranks/ beside it (an AppImage's root folder is the
+// user's data folder, not the image); a source tree has them at its root.
 static String review_program(const App *app) {
     String name = string_format("goranks/bin/game_review%s", os_executable_suffix());
-    String path = path_join(string_sv(&app->root_dir), string_sv(&name));
+    String path = path_join(string_sv(&app->exe_dir), string_sv(&name));
+    if (!os_file_exists(string_sv(&path))) {
+        string_free(&path);
+        path = path_join(string_sv(&app->root_dir), string_sv(&name));
+    }
     string_free(&name);
     return path;
 }
