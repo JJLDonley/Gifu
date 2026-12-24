@@ -9,7 +9,8 @@
 ;;   (form NAME :tabs ...) shows one section at a time, with the section titles as tabs
 ;;   (choice KEY :columns N [:source themes|engines] (option VALUE "Label") ...)
 ;;     :dropdown instead of :columns: one button that opens the options as a list
-;;   (text KEY :placeholder "Text" ...)
+;;   (text KEY :placeholder "Text" [:secret] ...)
+;;       :secret shows stars with a Show / Hide button beside the field (an address or key not to be read off the screen)
 ;;   (keymap)      the key bindings editor (Settings -> Keys)
 ;; Changes apply immediately (settings) or when the dialog's action runs.
 
@@ -43,6 +44,9 @@
   (section settings.engine :fallback Engine
     (choice engine :source engines :dropdown :label settings.engine_profile :fallback "Engine profile")
     (choice engine2 :source engines :dropdown :label settings.engine2 :fallback "Second engine (compare / matches)")
+    ;; KataGo · Remote (engines.kv): the address of a KataGo that answers over a WebSocket.
+    (text katago.remote_url :when "engine=katago-remote|engine2=katago-remote|ai.engine=katago-remote" :secret
+          :placeholder "wss://..." :label settings.remote_url :fallback "Remote address")
     (number engine.max_processes :min 1 :max 4 :step 1 :format "%.0f" :label settings.max_processes :fallback "KataGo processes at once (GPU memory)"))
   ;; KataGo launch settings (-override-config); 0 keeps the value from the engine's .cfg file.
   (section settings.katago :fallback KataGo

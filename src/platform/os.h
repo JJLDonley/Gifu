@@ -32,6 +32,9 @@ bool os_make_dirs(StringView path);
 bool os_list_dir(StringView dir, StringVec *out_names);
 
 f64 os_time_seconds(void);   // monotonic
+// For a run of this program that is a link between two others (engine/katago_remote.h): stdin and stdout
+// carry lines untouched (no text translation), and a reader that has gone away ends a write, not the program.
+void os_stdio_plain(void);
 void os_sleep_ms(i32 ms);
 // Logs the caller's stack as offsets into the executable ("#3 gifu+0x38020"),
 // for symbolizing a user's log with llvm-symbolizer (debug builds have the symbols).

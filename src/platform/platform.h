@@ -11,6 +11,9 @@
 //   text_encoding.h   legacy SGF charsets -> UTF-8
 //   screen_capture.h  grabbing the screen (board sync)
 //   file_dialog.h     native open / save dialogs
+//   websocket.h       a WebSocket client (a remote KataGo): websocket_common.c holds the portable parts
+//                     (address, handshake, frames), websocket_windows.c is WinHTTP, websocket_posix.c is a
+//                     socket for ws:// and the system's openssl for wss://
 //
 // Implementations, one file per system (CMake picks them):
 //   platform_common.c   portable parts (paths, trees, tool-based capture...)
@@ -29,3 +32,4 @@
 #include "platform/screen_capture.h"
 #include "platform/text_encoding.h"
 #include "platform/thread.h"
+#include "platform/websocket.h"

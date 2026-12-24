@@ -6,6 +6,7 @@
 #include "app/headless.h"
 #include "base/version_info.h"
 #include "base/log.h"
+#include "engine/katago_remote.h"
 #include "platform/os.h"
 #include "platform/screen_capture.h"
 #include "ui/ui.h"
@@ -137,6 +138,8 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--select-area") == 0) return select_area_main(argc, argv);
     }
+    // The helper that holds the connection to a remote KataGo (engine/katago_remote.h): nothing of the app is started.
+    if (argc == 2 && strcmp(argv[1], "--remote-katago") == 0) return katago_remote_bridge_main();
     AppOptions options = { .screenshot_delay = 1.0 };
     if (!parse_args(argc, argv, &options)) {
         usage();

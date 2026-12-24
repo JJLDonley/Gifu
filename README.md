@@ -19,6 +19,12 @@ keymap, themes and engines.
 2. Open an SGF with Ctrl+O or drag it onto the window.
 3. For human-like play and evaluation, pick the "KataGo · Human style" engine in Settings
    and choose its strength (20k–9d, Pro).
+4. To use a KataGo on another machine, pick "KataGo · Remote" in Settings → Engine and
+   paste the service's WebSocket address (`wss://…`) into **Remote address**. The address
+   is shown as stars (Show / Hide beside it) because it usually holds your key. Live
+   analysis, play and whole-game analysis go through it; the Deep report and the human
+   network need a KataGo on this computer. (`wss://` uses Windows' own TLS; on Linux
+   and macOS it uses the system `openssl`.)
 
 On macOS, unzip `Gifu-…-macos.zip` and move `Gifu.app` to Applications. Gifu is not
 notarized by Apple, so the first launch is blocked: open it once, then in System Settings

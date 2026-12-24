@@ -41,7 +41,7 @@ static void push_move(String *out, Move m, i32 width, i32 height) {
     string_pushf(out, "[\"%s\",\"%s\"]", m.color == STONE_WHITE ? "W" : "B", coord);
 }
 
-String katago_analysis_query(const AnalysisJob *job) {
+static String build_query(const AnalysisJob *job, bool remote, i32 visit_limit) {
     String q = string_from(SV("{\"id\":"));
     push_json_string(&q, job->id);
     string_push(&q, SV(",\"moves\":["));
@@ -57,7 +57,8 @@ String katago_analysis_query(const AnalysisJob *job) {
     string_push(&q, SV("],\"rules\":"));
     push_json_string(&q, job->rules.len ? job->rules : SV("chinese"));
     string_pushf(&q, ",\"komi\":%g,\"boardXSize\":%d,\"boardYSize\":%d,\"maxVisits\":%d,\"initialPlayer\":\"%s\",\"analyzeTurns\":[",
-                 job->komi, job->width, job->height, MAX(job->max_visits, 1), job->first_player == STONE_WHITE ? "W" : "B");
+                 job->komi, job->width, job->height, MAX(visit_limit > 0 ? MIN(job->max_visits, visit_limit) : job->max_visits, 1),
+                 job->first_player == STONE_WHITE ? "W" : "B");
     if (job->turns) {
         for (i32 i = 0; i < job->turn_count; ++i) string_pushf(&q, i ? ",%d" : "%d", job->turns[i]);
     } else {
@@ -65,16 +66,24 @@ String katago_analysis_query(const AnalysisJob *job) {
     }
     string_push_char(&q, ']');
     if (job->include_human_policy) string_push(&q, SV(",\"includePolicy\":true"));
-    if (job->human_profile.len) {
-        // Human moves depend on the recent moves: KataGo's analysis ignores the history
-        // by default, which its docs say to turn off for the human model.
-        string_push(&q, SV(",\"overrideSettings\":{\"ignorePreRootHistory\":false,\"humanSLProfile\":"));
-        push_json_string(&q, job->human_profile);
+    if (job->human_profile.len || remote) {
+        string_push(&q, SV(",\"overrideSettings\":{"));
+        // A remote KataGo runs with its own config: Black's view is asked for here.
+        if (remote) string_push(&q, SV("\"reportAnalysisWinratesAs\":\"BLACK\""));
+        if (job->human_profile.len) {
+            // Human moves depend on the recent moves: KataGo's analysis ignores the history
+            // by default, which its docs say to turn off for the human model.
+            string_push(&q, remote ? SV(",\"ignorePreRootHistory\":false,\"humanSLProfile\":") : SV("\"ignorePreRootHistory\":false,\"humanSLProfile\":"));
+            push_json_string(&q, job->human_profile);
+        }
         string_push_char(&q, '}');
     }
     string_push_char(&q, '}');
     return q;
 }
+
+String katago_analysis_query(const AnalysisJob *job) { return build_query(job, false, 0); }
+String katago_analysis_query_remote(const AnalysisJob *job, i32 max_visits) { return build_query(job, true, max_visits); }
 
 static bool parse_root(JsonValue root, i32 width, i32 height, TurnResult *out) {
     *out = (TurnResult){ 0 };
@@ -144,12 +153,14 @@ typedef struct KataGoAnalyzer {
     BatchAnalyzer base;
     LineChannel *channel;
     Vec(JobInfo) jobs;   // board size per job id (needed to parse coordinates)
+    bool remote;         // a remote KataGo behind the helper
+    i32 remote_max_visits;
 } KataGoAnalyzer;
 
 static bool ka_submit(BatchAnalyzer *a, const AnalysisJob *job) {
     KataGoAnalyzer *k = (KataGoAnalyzer *)a;
     vec_push(&k->jobs, (JobInfo){ string_from(job->id), job->width, job->height });
-    String q = katago_analysis_query(job);
+    String q = k->remote ? katago_analysis_query_remote(job, k->remote_max_visits) : katago_analysis_query(job);
     bool ok = line_channel_send(k->channel, string_sv(&q));
     string_free(&q);
     return ok;
@@ -175,7 +186,8 @@ static bool ka_poll(BatchAnalyzer *a, TurnResult *out) {
         } else if (line.kind == LINE_STDERR) {
             log_debug("analysis: " SV_FMT, SV_ARG(string_sv(&line.text)));
         } else if (line.kind == LINE_EXITED) {
-            *out = (TurnResult){ .turn = -1, .ok = false, .error = string_from(SV("analysis engine exited")) };
+            *out = (TurnResult){ .turn = -1, .ok = false,
+                                 .error = string_from(k->remote ? SV("no connection to the remote KataGo") : SV("analysis engine exited")) };
             ready = true;
         }
         line_free(&line);
@@ -207,7 +219,18 @@ static const BatchAnalyzerVTable KATAGO_ANALYZER_VTABLE = {
     .submit = ka_submit, .poll = ka_poll, .alive = ka_alive, .cancel = ka_cancel, .destroy = ka_destroy,
 };
 
+static BatchAnalyzer *analyzer_on(LineChannel *channel, bool remote, i32 remote_max_visits);
+
 BatchAnalyzer *katago_analyzer_create(const KataGoAnalyzerSettings *s, String *error) {
+    if (s->remote_url.len) {   // the helper: its first input line is the address
+        StringView helper[] = { SV("--remote-katago") };
+        ProcessSpec remote = { s->program, helper, countof(helper), SV_NULL, NULL, 0 };
+        LineChannel *link = line_channel_start(&remote, error);
+        if (!link) return NULL;
+        line_channel_send(link, s->remote_url);
+        log_info("started the remote analysis helper");
+        return analyzer_on(link, true, s->remote_max_visits);
+    }
     // Whole games are many positions at modest visits: favour parallel
     // positions (analysis threads) over deep search on each one, unless the user set them.
     String overrides = string_from(SV("reportAnalysisWinratesAs=BLACK"));
@@ -223,10 +246,16 @@ BatchAnalyzer *katago_analyzer_create(const KataGoAnalyzerSettings *s, String *e
     LineChannel *channel = line_channel_start(&spec, error);
     string_free(&overrides);
     if (!channel) return NULL;
+    log_info("started analysis engine " SV_FMT, SV_ARG(s->program));
+    return analyzer_on(channel, false, 0);
+}
+
+static BatchAnalyzer *analyzer_on(LineChannel *channel, bool remote, i32 remote_max_visits) {
     KataGoAnalyzer *k = calloc(1, sizeof(KataGoAnalyzer));
     if (!k) abort();
     k->base.vtable = &KATAGO_ANALYZER_VTABLE;
     k->channel = channel;
-    log_info("started analysis engine " SV_FMT, SV_ARG(s->program));
+    k->remote = remote;
+    k->remote_max_visits = remote_max_visits;
     return &k->base;
 }

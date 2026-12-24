@@ -119,7 +119,7 @@ TextInputResult text_edit_apply_keys(TextEdit *e, const TextKeys *k, const TextE
     if (caret != e->caret) text_edit_move_to(e, caret, k->shift);
 
     if (k->select_all) text_edit_select_all(e);
-    if ((k->copy || k->cut) && text_edit_has_selection(e)) {
+    if ((k->copy || k->cut) && text_edit_has_selection(e) && !e->masked) {
         host->set_clipboard(host->user, text_edit_selection(e));
         if (k->cut) {
             text_edit_delete_selection(e);

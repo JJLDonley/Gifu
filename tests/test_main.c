@@ -41,6 +41,7 @@ void register_profile_tests(void);
 void register_style_tests(void);
 void register_review_tests(void);
 void register_platform_tests(void);
+void register_remote_tests(void);
 void register_move_edit_tests(void);
 void register_capture_linux_tests(void);
 int platform_child_main(const char *mode);
@@ -67,6 +68,7 @@ int main(int argc, char **argv) {
     register_style_tests();
     register_review_tests();
     register_platform_tests();
+    register_remote_tests();
     register_move_edit_tests();
     register_capture_linux_tests();
     const char *filter = argc > 1 ? argv[1] : NULL;

@@ -577,3 +577,5 @@ bool text_to_utf8(StringView charset, StringView input, String *out) {
     *out = result;
     return true;
 }
+
+void os_stdio_plain(void) { signal(SIGPIPE, SIG_IGN); }

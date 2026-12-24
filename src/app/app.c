@@ -189,6 +189,8 @@ KataGoTuning app_katago_tuning(const App *app) {
         .analysis_threads = c->katago_analysis_threads,
         .analysis_search_threads = c->katago_analysis_search_threads,
         .extra = string_sv(&c->katago_overrides),
+        .remote_url = sv_trim(string_sv(&c->katago_remote_url)),
+        .remote_max_visits = c->katago_remote_max_visits,
     };
 }
 
@@ -1503,7 +1505,8 @@ static void main_engine_update(App *app) {
                 if (ev.status == ENGINE_STATUS_READY) app_set_status(app, "%s ready", string_cstr(&app->main.profile->name));
                 if (ev.status == ENGINE_STATUS_FAILED) {
                     string_free(&app->main.error);
-                    app->main.error = string_from(SV("engine exited (see engine log)"));
+                    app->main.error = string_from(ev.text.len && sv_eq(string_sv(&app->main.profile->kind), SV("katago-remote"))
+                                                      ? ev.text : SV("engine exited (see engine log)"));
                 }
                 break;
             case ENGINE_EVENT_ANALYSIS:
@@ -1722,6 +1725,19 @@ void app_config_changed(App *app, StringView key) {
         }
     } else if (sv_eq(key, SV("katago.network")) || sv_eq(key, SV("katago.human_network"))) {
         app_reload_engines(app);   // the profiles resolve their network folder again
+    } else if (sv_eq(key, SV("katago.remote_url")) || sv_eq(key, SV("katago.remote_max_visits"))) {
+        // the remote engine connects with the new address (on Apply), also when it could not start without one
+        const EngineProfile *remote = engine_profiles_find(&app->engine_profiles, SV("katago-remote"));
+        if (remote && app->main.profile == remote) app->restart_main_pending = true;
+        if (remote && app->second.profile == remote && app->second.engine) app->restart_second_pending = true;
+        if (remote && app->opponent.profile == remote) {
+            slot_clear(&app->opponent);
+            string_free(&app->opponent.error);
+        }
+        if (remote && app->main.profile == remote) {
+            batch_analyzer_destroy(app->analyzer);
+            app->analyzer = NULL;
+        }
     } else if (sv_starts_with(key, SV("katago."))) {   // launch overrides: restart what is running (on Apply)
         if (app->main.engine) app->restart_main_pending = true;
         if (app->second.engine) app->restart_second_pending = true;

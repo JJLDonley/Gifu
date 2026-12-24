@@ -136,6 +136,8 @@ add_library(gifu_core STATIC
     src/engine/katago_engine.c
     src/engine/katago_tuning.c
     src/engine/katago_analyzer.c
+    src/engine/katago_json_engine.c
+    src/engine/katago_remote.c
     src/engine/game_job.c
     src/engine/http.c
     src/engine/rank_estimator.c
@@ -155,18 +157,20 @@ add_library(gifu_core STATIC
     src/app/ai_style.c
     src/app/app_edit.c)
 # The platform layer (src/platform/platform.h): portable parts plus one file per system.
-target_sources(gifu_core PRIVATE src/platform/platform_common.c src/platform/line_channel.c src/platform/screen_capture.c)
+target_sources(gifu_core PRIVATE src/platform/platform_common.c src/platform/line_channel.c src/platform/screen_capture.c
+                                 src/platform/websocket_common.c)
 if(WIN32)
-    target_sources(gifu_core PRIVATE src/platform/platform_windows.c)
+    target_sources(gifu_core PRIVATE src/platform/platform_windows.c src/platform/websocket_windows.c)
 elseif(APPLE)
-    target_sources(gifu_core PRIVATE src/platform/platform_posix.c src/platform/platform_macos.c)
+    target_sources(gifu_core PRIVATE src/platform/platform_posix.c src/platform/platform_macos.c src/platform/websocket_posix.c)
 else()
-    target_sources(gifu_core PRIVATE src/platform/platform_posix.c src/platform/platform_linux.c src/platform/dbus_link.c)
+    target_sources(gifu_core PRIVATE src/platform/platform_posix.c src/platform/platform_linux.c src/platform/dbus_link.c
+                                     src/platform/websocket_posix.c)
 endif()
 target_include_directories(gifu_core PUBLIC src ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(gifu_core PUBLIC third_party_misc)
 if(WIN32)
-    target_link_libraries(gifu_core PUBLIC shell32 ole32 uuid gdi32 user32 d3d11 dxgi dxguid)   # gdi32, d3d11, dxgi: screen capture
+    target_link_libraries(gifu_core PUBLIC shell32 ole32 uuid gdi32 user32 d3d11 dxgi dxguid winhttp)   # gdi32, d3d11, dxgi: screen capture; winhttp: the remote KataGo's WebSocket
 elseif(APPLE)
     target_link_libraries(gifu_core PUBLIC m pthread iconv)   # screen capture and dialogs use system tools; iconv is its own library
     # posix_spawn_file_actions_addchdir_np: deprecated in macOS 26, but the replacement is missing before it.
@@ -289,6 +293,7 @@ if(GIFU_BUILD_TESTS AND EXISTS ${CMAKE_SOURCE_DIR}/tests/test_main.c)
     tests/test_profile.c
     tests/test_style.c
     tests/test_review.c
+    tests/test_remote.c
     tests/test_platform.c
     tests/test_move_edit.c
         src/ui/theme.c

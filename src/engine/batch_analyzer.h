@@ -65,10 +65,17 @@ typedef struct KataGoAnalyzerSettings {
     const StringView *launcher;   // optional prefix (ssh ...)
     isize launcher_count;
     StringView overrides;         // extra ",key=value" pairs (katago_tuning_overrides)
+    // A remote KataGo (engine/katago_remote.h): `program` is this program, run as the helper that holds the
+    // connection to `remote_url`; model, config and overrides are the server's own.
+    StringView remote_url;
+    i32 remote_max_visits;        // the most visits the server gives one position
 } KataGoAnalyzerSettings;
 BatchAnalyzer *katago_analyzer_create(const KataGoAnalyzerSettings *settings, String *error);
 
 // Builds the JSON query line for a job (exposed for tests).
 String katago_analysis_query(const AnalysisJob *job);
+// The same for a remote KataGo: values asked for from Black's side in the query itself (no config of ours
+// is in use there) and at most `max_visits` visits.
+String katago_analysis_query_remote(const AnalysisJob *job, i32 max_visits);
 // Parses one response line (exposed for tests). Returns false for non-result lines.
 bool katago_analysis_parse_response(StringView line, i32 width, i32 height, TurnResult *out);

@@ -197,6 +197,7 @@ typedef struct Ui {
     TextEdit form_edits[16];                    // text fields, keyed by config field
     const struct ConfigField *form_edit_fields[16];
     i32 form_edit_count;
+    f64 form_secret_shown[16];                  // :secret text fields: GetTime() of the last frame drawn revealed (0 = hidden)
     u32 language_version;
 
     // Win-rate bar animation (holds the last value while new analysis arrives).

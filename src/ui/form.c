@@ -405,15 +405,27 @@ static void text_field(Ui *ui, const Sexpr *v, const ConfigField *f, u32 index) 
         CLAY({ .layout = { .sizing = { CLAY_SIZING_FIXED(ui_px(ui, 120)), CLAY_SIZING_FIT(0) } } }) {
             ui_label(ui, label_of(ui, v), FONT_UI, 14, ui->theme->colors.text);
         }
+        // :secret (an address with a key in it): stars until Show is pressed, and stars again
+        // once the field has been out of sight (another tab, the dialog closed).
+        bool secret = sexpr_flag(v, "secret");
+        f64 *shown = &ui->form_secret_shown[edit - ui->form_edits], now = GetTime();
+        if (secret && *shown > 0 && now - *shown > 0.5) *shown = 0;
+        edit->masked = secret && *shown == 0;
         TextInputResult r = ui_text_input(ui, id, edit, 14, 1, sexpr_prop_text(v, "placeholder", SV("")));
         if (r == TEXT_INPUT_CHANGED || r == TEXT_INPUT_COMMITTED) {
             config_set_string(&ui->app->config, f, string_sv(&edit->text));
             apply_change(ui, f);
         }
+        if (secret) {
+            StringView label = *shown > 0 ? app_tr(ui->app, "form.hide", "Hide") : app_tr(ui->app, "form.show", "Show");
+            if (ui_button(ui, CLAY_IDI("FormReveal", index), label, BUTTON_NORMAL, false, true)) *shown = *shown > 0 ? 0 : now;
+            else if (*shown > 0) *shown = now;
+        }
     }
 }
 
 // ---- Forms ----------------------------------------------------------------------------------------
+// (text KEY :secret ...) is the text field above with its text hidden.
 
 const Sexpr *ui_form(Ui *ui, const char *name) {
     if (!ui->forms_root) return NULL;

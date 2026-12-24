@@ -8,6 +8,8 @@
 #include "base/log.h"
 #include "base/vec.h"
 
+#include <fcntl.h>
+#include <io.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -792,4 +794,9 @@ bool capture_grab_native(ScreenCapture *c, const ScreenRect *rect, RgbaImage *ou
 void capture_close_native(ScreenCapture *c) {
     dxgi_close(c->dxgi);
     c->dxgi = NULL;
+}
+
+void os_stdio_plain(void) {
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
 }

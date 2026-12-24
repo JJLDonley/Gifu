@@ -16,6 +16,8 @@ typedef struct KataGoTuning {
     i32 analysis_threads;          // numAnalysisThreads (JSON game analysis)
     i32 analysis_search_threads;   // numSearchThreadsPerAnalysisThread
     StringView extra;              // "key=value, ..." (user)
+    StringView remote_url;         // the remote KataGo's address (ws:// or wss://; may hold the user's key: never logged)
+    i32 remote_max_visits;         // the most visits the remote KataGo gives one position
 } KataGoTuning;
 
 // Appends ",key=value" pairs for the GTP engine (analysis = false) or the JSON

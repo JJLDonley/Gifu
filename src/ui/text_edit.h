@@ -9,6 +9,7 @@ typedef struct TextEdit {
     String text;
     isize caret, anchor;   // byte offsets; anchor == caret means no selection
     bool multiline;
+    bool masked;           // a secret: drawn as stars, and never copied or cut out
     f64 blink_start;
 } TextEdit;
 

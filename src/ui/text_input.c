@@ -94,6 +94,20 @@ static TextLayout layout_text(Ui *ui, const TextEdit *edit, f32 font_px, f32 max
     return out;
 }
 
+// A masked edit shows one star for each character.
+static const StringView MASK = { "*", 1 };
+
+static isize char_count(StringView text) {
+    isize n = 0;
+    for (isize i = 0; i < text.len; i = utf8_next_boundary(text, i)) n++;
+    return n;
+}
+
+static f32 shown_width(Ui *ui, const TextEdit *edit, f32 font_px, StringView part) {
+    if (edit->masked) return font_measure(ui->fonts, FONT_UI, font_px, MASK).x * (f32)char_count(part);
+    return font_measure(ui->fonts, FONT_UI, font_px, part).x;
+}
+
 static i32 line_of(const TextLayout *layout, isize offset) {
     for (i32 i = 0; i < layout->count; ++i) {
         bool last = i == layout->count - 1;
@@ -105,7 +119,7 @@ static i32 line_of(const TextLayout *layout, isize offset) {
 static f32 x_of(Ui *ui, const TextEdit *edit, const TextLayout *layout, i32 line, isize offset) {
     StringView text = string_sv(&edit->text);
     isize start = layout->lines[line].start;
-    return font_measure(ui->fonts, FONT_UI, layout->font_px, sv_slice(text, start, MIN(offset, layout->lines[line].end))).x;
+    return shown_width(ui, edit, layout->font_px, sv_slice(text, start, MIN(offset, layout->lines[line].end)));
 }
 
 static isize offset_at_x(Ui *ui, const TextEdit *edit, const TextLayout *layout, i32 line, f32 x) {
@@ -114,7 +128,7 @@ static isize offset_at_x(Ui *ui, const TextEdit *edit, const TextLayout *layout,
     f32 pen = 0;
     for (isize i = l.start; i < l.end;) {
         isize next = utf8_next_boundary(text, i);
-        f32 w = font_measure(ui->fonts, FONT_UI, layout->font_px, sv_slice(text, i, next)).x;
+        f32 w = shown_width(ui, edit, layout->font_px, sv_slice(text, i, next));
         if (x < pen + w * 0.5f) return i;
         pen += w;
         i = next;
@@ -206,7 +220,14 @@ static void draw_text_input(void *user, Rectangle r) {
             if (sel_b > l.end) xb += layout->font_px * 0.3f;   // selected newline
             DrawRectangleRec((Rectangle){ x0 + xa, y, xb - xa, layout->line_height }, color_with_alpha(c->accent, 0.25f));
         }
-        font_draw(ui->fonts, FONT_UI, layout->font_px, sv_slice(text, l.start, l.end), (Vector2){ x0, y }, c->text);
+        StringView shown = sv_slice(text, l.start, l.end);
+        if (e->masked) {
+            isize stars = char_count(shown);
+            char *mask = arena_new_array(&ui->frame, char, stars + 1);
+            memset(mask, MASK.data[0], (size_t)stars);
+            shown = sv_from_parts(mask, stars);
+        }
+        font_draw(ui->fonts, FONT_UI, layout->font_px, shown, (Vector2){ x0, y }, c->text);
     }
     if (st->focused && fmod(GetTime() - e->blink_start, 1.0) < 0.6) {
         i32 line = line_of(layout, e->caret);

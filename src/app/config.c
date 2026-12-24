@@ -64,6 +64,8 @@ static const ConfigField FIELDS[] = {
     INT("katago.analysis_threads", katago_analysis_threads, 12, 1, 256),
     INT("katago.analysis_search_threads", katago_analysis_search_threads, 2, 1, 256),
     STR("katago.overrides", katago_overrides, ""),
+    STR("katago.remote_url", katago_remote_url, ""),         // the remote KataGo's WebSocket address (holds the user's key)
+    INT("katago.remote_max_visits", katago_remote_max_visits, 2500, 10, 10000000),
     STR("katago.network", katago_network, ""),               // file in katago/networks ("" = the newest)
     STR("katago.human_network", katago_human_network, ""),   // file in katago/networks/human
     BOOL("sgf.autosave", sgf_autosave, 0),

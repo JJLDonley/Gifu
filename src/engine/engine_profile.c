@@ -1,5 +1,7 @@
 #include "engine/engine_profile.h"
 
+#include "engine/katago_json_engine.h"
+
 #include "platform/os.h"
 
 #include "base/log.h"
@@ -247,6 +249,29 @@ static Engine *create_katago_gtp(const EngineProfile *p, StringView human_profil
     return engine;
 }
 
+// KataGo on another machine (engine/katago_remote.h): this program again, as the helper that holds the connection.
+static const StringView REMOTE_ARGS[] = { { "--remote-katago", 15 } };
+
+static bool remote_address(const KataGoTuning *tuning, String *error) {
+    if (tuning && tuning->remote_url.len) return true;
+    if (error) *error = string_from(SV("the remote KataGo has no address yet (Settings -> Engine)"));
+    return false;
+}
+
+static Engine *create_katago_remote(const EngineProfile *p, StringView human_profile, const KataGoTuning *tuning, String *error) {
+    UNUSED(human_profile);
+    if (!remote_address(tuning, error)) return NULL;
+    KataGoJsonSettings s = {
+        .name = string_sv(&p->name),
+        .process = { string_sv(&p->program), REMOTE_ARGS, countof(REMOTE_ARGS), SV_NULL, NULL, 0 },
+        .first_line = tuning->remote_url,
+        .remote = true,
+        .max_visits = tuning->remote_max_visits,
+        .move_visits = tuning->max_visits > 0 ? tuning->max_visits : 500,
+    };
+    return katago_json_engine_create(&s, error);
+}
+
 // Any other GTP engine (e.g. Leela): plays and scores, no analysis.
 static Engine *create_gtp(const EngineProfile *p, StringView human_profile, const KataGoTuning *tuning, String *error) {
     UNUSED(human_profile), UNUSED(tuning);
@@ -261,6 +286,7 @@ static const struct {
     EngineConstructor create;
 } ENGINE_KINDS[] = {
     { "katago-gtp", create_katago_gtp },
+    { "katago-remote", create_katago_remote },
     { "gtp", create_gtp },
 };
 
@@ -273,6 +299,7 @@ Engine *engine_create(const EngineProfile *profile, StringView human_profile, co
 }
 
 bool engine_profile_can_batch(const EngineProfile *profile) {
+    if (profile && sv_eq(string_sv(&profile->kind), SV("katago-remote"))) return true;   // the same protocol, over the connection
     return profile && sv_eq(string_sv(&profile->kind), SV("katago-gtp")) && profile->analysis_config.len &&
            (profile->launcher.len || os_file_exists(string_sv(&profile->analysis_config)));
 }
@@ -281,6 +308,13 @@ BatchAnalyzer *batch_analyzer_create(const EngineProfile *profile, const KataGoT
     if (!engine_profile_can_batch(profile)) {
         if (error) *error = string_from(SV("engine profile has no usable analysis_config"));
         return NULL;
+    }
+    if (sv_eq(string_sv(&profile->kind), SV("katago-remote"))) {
+        if (!remote_address(tuning, error)) return NULL;
+        KataGoAnalyzerSettings remote = {
+            .program = string_sv(&profile->program), .remote_url = tuning->remote_url, .remote_max_visits = tuning->remote_max_visits,
+        };
+        return katago_analyzer_create(&remote, error);
     }
     StringView working_dir = string_sv(&profile->working_dir);
     if (working_dir.len == 0 && !profile->launcher.len) working_dir = path_dirname(string_sv(&profile->program));
