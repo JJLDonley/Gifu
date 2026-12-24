@@ -188,14 +188,24 @@ static void test_json_engine_answer(void) {
 static void test_remote_game_query(void) {
     Move moves[] = { { STONE_BLACK, { 15, 3 } } };
     AnalysisJob job = { SV("g1"), 19, 19, 7.5f, SV("chinese"), NULL, 0, moves, 1, STONE_BLACK, 5000 };
-    String q = katago_analysis_query_remote(&job, 2500);   // the server's limit, and Black's view asked for in the query
-    CHECK_SV(string_sv(&q), SV("{\"id\":\"g1\",\"moves\":[[\"B\",\"Q16\"]],\"initialStones\":[],\"rules\":\"chinese\",\"komi\":7.5,"
-                               "\"boardXSize\":19,\"boardYSize\":19,\"maxVisits\":2500,\"initialPlayer\":\"B\",\"analyzeTurns\":[0,1],"
+    // One position per query: the moves up to the turn, the server's visit limit, Black's view asked for in the query.
+    String q = katago_analysis_query_remote(&job, 2500, 1);
+    CHECK_SV(string_sv(&q), SV("{\"id\":\"g1#t1\",\"moves\":[[\"B\",\"Q16\"]],\"initialStones\":[],\"rules\":\"chinese\",\"komi\":7.5,"
+                               "\"boardXSize\":19,\"boardYSize\":19,\"maxVisits\":2500,\"initialPlayer\":\"B\",\"analyzeTurns\":[1],"
                                "\"overrideSettings\":{\"reportAnalysisWinratesAs\":\"BLACK\"}}"));
     string_free(&q);
+    q = katago_analysis_query_remote(&job, 2500, 0);
+    CHECK(sv_find(string_sv(&q), SV("{\"id\":\"g1#t0\",\"moves\":[],")) == 0);
+    CHECK(sv_find(string_sv(&q), SV("\"analyzeTurns\":[0],")) > 0);
+    string_free(&q);
+    CHECK_SV(katago_remote_job_id(SV("g1#t12")), SV("g1"));
+    CHECK_SV(katago_remote_job_id(SV("a#t3#t0")), SV("a#t3"));   // a job id may hold the mark itself
+    CHECK_SV(katago_remote_job_id(SV("g1")), SV("g1"));
+    CHECK_SV(katago_remote_job_id(SV("g1#tx")), SV("g1#tx"));
+    CHECK_SV(katago_remote_job_id(SV("g1#t")), SV("g1#t"));
     job.max_visits = 300;
     job.human_profile = SV("rank_5k");
-    q = katago_analysis_query_remote(&job, 2500);
+    q = katago_analysis_query_remote(&job, 2500, 1);
     CHECK(sv_find(string_sv(&q), SV("\"maxVisits\":300,")) > 0);
     CHECK(sv_find(string_sv(&q), SV("\"overrideSettings\":{\"reportAnalysisWinratesAs\":\"BLACK\",\"ignorePreRootHistory\":false,"
                                     "\"humanSLProfile\":\"rank_5k\"}}")) > 0);

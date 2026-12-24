@@ -74,8 +74,12 @@ BatchAnalyzer *katago_analyzer_create(const KataGoAnalyzerSettings *settings, St
 
 // Builds the JSON query line for a job (exposed for tests).
 String katago_analysis_query(const AnalysisJob *job);
-// The same for a remote KataGo: values asked for from Black's side in the query itself (no config of ours
-// is in use there) and at most `max_visits` visits.
-String katago_analysis_query_remote(const AnalysisJob *job, i32 max_visits);
+// The same for a remote KataGo, which answers one position per query: the query for the position after
+// `turn` moves, its id the job's with KATAGO_REMOTE_TURN_MARK and the turn after it. Values are asked for
+// from Black's side in the query itself (no config of ours is in use there), with at most `max_visits` visits.
+#define KATAGO_REMOTE_TURN_MARK "#t"
+String katago_analysis_query_remote(const AnalysisJob *job, i32 max_visits, i32 turn);
+// The job's id from such a query's id (the id itself when it has no mark).
+StringView katago_remote_job_id(StringView query_id);
 // Parses one response line (exposed for tests). Returns false for non-result lines.
 bool katago_analysis_parse_response(StringView line, i32 width, i32 height, TurnResult *out);
