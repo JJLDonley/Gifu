@@ -17,6 +17,11 @@ typedef struct Config {
     bool toolbar_labels;         // icons.kv names_setting buttons show their names instead of icons
     bool ui_scale_with_window;   // shrink / grow the interface with the window (around 1400x900)
     bool popup_windows;          // pop-ups open as windows of their own (app/window_link.h), not inside the app's window
+    String board_picture;        // Settings -> Board: a board picture over the theme's board ("theme": none)
+    String stone_pictures;       // ... and stone pictures ("theme": the theme's drawn stones)
+    bool offset_stones;          // stones slightly off their points
+    String sound_set;            // the sounds of a move ("none": silence)
+    f32 sound_volume;            // 0..1
     String engine;         // engine profile id
     String engine2;
     String ai_engine;   // opponent engine profile id ("" = the analysis engine plays)

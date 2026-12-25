@@ -34,6 +34,7 @@ void register_text_edit_tests(void);
 void register_image_tests(void);
 void register_board_reader_tests(void);
 void register_stone_anim_tests(void);
+void register_move_sound_tests(void);
 void register_markup_tests(void);
 void register_update_tests(void);
 void register_estimate_tests(void);
@@ -66,6 +67,7 @@ int main(int argc, char **argv) {
     register_image_tests();
     register_board_reader_tests();
     register_stone_anim_tests();
+    register_move_sound_tests();
     register_markup_tests();
     register_update_tests();
     register_estimate_tests();

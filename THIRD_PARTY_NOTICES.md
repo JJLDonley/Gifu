@@ -17,6 +17,9 @@ include their license texts in `licenses/`.
 | Open Sans | (from LizzieYzy) | SIL OFL 1.1 (current releases; earlier releases Apache-2.0) | `assets/fonts/licenses/OpenSans-LICENSE.txt` |
 | Source Code Pro | (from LizzieYzy) | SIL OFL 1.1, Reserved Font Name "Source" | `assets/fonts/licenses/SourceCodePro-LICENSE.txt` |
 | Board texture `assets/textures/board-wood.png` | | from LizzieYzy (GPL-3.0) | |
+| Board pictures `assets/textures/boards/` and stone pictures `assets/textures/stones/` | | from LizzieYzy's `theme/` folder (GPL-3.0): `kaya` and `sabaki-*` from its `sabaki` theme, `kaya-light` and `shell-*` from `Megapack`, `soft-*` from `yasnaya` | https://github.com/yzyray/lizzieyzy |
+| Stone and capture sounds `assets/sounds/sabaki/` | | from Sabaki, MIT, Copyright (c) 2015-2020 Yichuan Shen | https://github.com/SabakiHQ/Sabaki (`assets/sounds/sabaki/LICENSE.md`) |
+| Stone and capture sounds `assets/sounds/vgs/` | | from Variant Go Server (MIT), by Gifu's author | |
 | Leela (engine and network), by Gian-Carlo Pascutto | 0.11.0 (commit afe9099), modified | MIT | https://github.com/gcp/Leela, in `leela/` (`leela/LICENSE`) |
 | OpenCL headers and C++ bindings (Khronos) | v2026.05.29 | Apache-2.0 | https://github.com/KhronosGroup/OpenCL-Headers, OpenCL-CLHPP, in `leela/opencl/` |
 

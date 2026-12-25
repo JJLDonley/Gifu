@@ -215,6 +215,8 @@ add_executable(gifu
     src/ui/theme_editor.c
     src/ui/text_edit.c
     src/ui/stone_anim.c
+    src/ui/move_sound.c
+    src/ui/sound.c
     src/ui/layout_model.c
     src/ui/layout_editor.c
     src/ui/layout_drag.c
@@ -293,6 +295,7 @@ if(GIFU_BUILD_TESTS AND EXISTS ${CMAKE_SOURCE_DIR}/tests/test_main.c)
     tests/test_image.c
     tests/test_board_reader.c
     tests/test_stone_anim.c
+    tests/test_move_sound.c
     tests/test_markup.c
     tests/test_update.c
     tests/test_estimate.c
@@ -306,6 +309,7 @@ if(GIFU_BUILD_TESTS AND EXISTS ${CMAKE_SOURCE_DIR}/tests/test_main.c)
         src/ui/theme.c
         src/ui/layout_model.c
         src/ui/stone_anim.c
+        src/ui/move_sound.c
         src/ui/text_edit.c)   # pure data code: needs raylib's Color type, not the library
     # Screen capture over D-Bus (KWin, portal) against fake services: Linux only.
     if(UNIX AND NOT APPLE)

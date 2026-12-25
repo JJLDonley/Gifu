@@ -70,6 +70,68 @@ void ui_reload_themes(Ui *ui) {
     log_info("loaded %td themes", ui->themes.len);
 }
 
+static void picture_load(Ui *ui, StringView file, Texture2D *out) {
+    String path = os_file_exists(file) ? string_from(file) : path_join(string_sv(&ui->app->assets_dir), file);
+    *out = LoadTexture(string_cstr(&path));
+    if (out->id) {
+        GenTextureMipmaps(out);
+        SetTextureFilter(*out, TEXTURE_FILTER_TRILINEAR);
+    } else {
+        log_warn("picture: cannot read %s", string_cstr(&path));
+    }
+    string_free(&path);
+}
+
+// A picture's name in the settings is a file's: nothing that leaves its folder.
+static bool picture_name_ok(StringView name) {
+    if (!name.len || sv_eq(name, SV("theme"))) return false;
+    for (isize i = 0; i < name.len; ++i) {
+        char c = name.data[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) return false;
+    }
+    return true;
+}
+
+// The board's picture and the stones' pictures: the ones chosen in Settings -> Board
+// (assets/textures/boards/<name>.png, assets/textures/stones/<name>-black.png and -white.png),
+// else the theme's own board texture and drawn stones. Cheap when nothing changed: every frame.
+void ui_sync_pictures(Ui *ui) {
+    const Theme *t = ui->theme;
+    const Config *c = &ui->app->config;
+    String board = { 0 };
+    ui->board_picture = picture_name_ok(string_sv(&c->board_picture));
+    if (ui->board_picture) board = string_format("textures/boards/" SV_FMT ".png", SV_ARG(string_sv(&c->board_picture)));
+    else if ((t->board.style == BOARD_STYLE_WOOD || t->board.style == BOARD_STYLE_IMAGE) && t->board.texture.len) board = string_from(string_sv(&t->board.texture));
+    if (!sv_eq(string_sv(&ui->board_texture_for), string_sv(&board))) {
+        if (ui->board_texture.id) UnloadTexture(ui->board_texture);
+        ui->board_texture = (Texture2D){ 0 };
+        if (board.len) picture_load(ui, string_sv(&board), &ui->board_texture);
+        ui->pictures_version++;
+        string_free(&ui->board_texture_for);
+        ui->board_texture_for = string_from(string_sv(&board));
+    }
+    if (ui->board_picture && !ui->board_texture.id) ui->board_picture = false;   // (a picture that is not there: the theme's board)
+    string_free(&board);
+
+    StringView stones = picture_name_ok(string_sv(&c->stone_pictures)) ? string_sv(&c->stone_pictures) : SV("");
+    if (!sv_eq(string_sv(&ui->stone_textures_for), stones)) {
+        for (i32 i = 0; i < 2; ++i) {
+            if (ui->stone_textures[i].id) UnloadTexture(ui->stone_textures[i]);
+            ui->stone_textures[i] = (Texture2D){ 0 };
+        }
+        if (stones.len) {
+            String black = string_format("textures/stones/" SV_FMT "-black.png", SV_ARG(stones));
+            String white = string_format("textures/stones/" SV_FMT "-white.png", SV_ARG(stones));
+            picture_load(ui, string_sv(&black), &ui->stone_textures[0]);
+            picture_load(ui, string_sv(&white), &ui->stone_textures[1]);
+            string_free(&black);
+            string_free(&white);
+        }
+        string_free(&ui->stone_textures_for);
+        ui->stone_textures_for = string_from(stones);
+    }
+}
+
 void ui_apply_theme(Ui *ui, isize index) {
     if (index < 0 || index >= ui->themes.len) return;
     ui->theme_index = index;
@@ -79,23 +141,7 @@ void ui_apply_theme(Ui *ui, isize index) {
     background_build(&ui->background, t, string_sv(&ui->app->assets_dir), string_sv(&cache));
     string_free(&cache);
 
-    bool wants_texture = (t->board.style == BOARD_STYLE_WOOD || t->board.style == BOARD_STYLE_IMAGE) && t->board.texture.len;
-    if (!sv_eq(string_sv(&ui->board_texture_for), string_sv(&t->board.texture)) || !wants_texture) {
-        if (ui->board_texture.id) UnloadTexture(ui->board_texture);
-        ui->board_texture = (Texture2D){ 0 };
-        string_free(&ui->board_texture_for);
-        if (wants_texture) {
-            StringView tex = string_sv(&t->board.texture);
-            String path = os_file_exists(tex) ? string_from(tex) : path_join(string_sv(&ui->app->assets_dir), tex);
-            ui->board_texture = LoadTexture(string_cstr(&path));
-            if (ui->board_texture.id) {
-                GenTextureMipmaps(&ui->board_texture);
-                SetTextureFilter(ui->board_texture, TEXTURE_FILTER_TRILINEAR);
-            }
-            ui->board_texture_for = string_from(tex);
-            string_free(&path);
-        }
-    }
+    ui_sync_pictures(ui);
     setup_fonts(ui);
     string_free(&ui->app->config.theme);
     ui->app->config.theme = string_from(string_sv(&t->id));
@@ -487,6 +533,11 @@ void ui_shutdown(Ui *ui) {
     background_free(&ui->background);
     if (ui->board_texture.id) UnloadTexture(ui->board_texture);
     string_free(&ui->board_texture_for);
+    for (i32 i = 0; i < 2; ++i) {
+        if (ui->stone_textures[i].id) UnloadTexture(ui->stone_textures[i]);
+    }
+    string_free(&ui->stone_textures_for);
+    ui_sound_shutdown(ui);
     font_cache_destroy(ui->fonts);
     themes_free(&ui->themes);
     layout_free(ui);

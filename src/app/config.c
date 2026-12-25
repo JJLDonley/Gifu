@@ -26,6 +26,11 @@ static const ConfigField FIELDS[] = {
     BOOL("toolbar.labels", toolbar_labels, 0),
     BOOL("ui_scale_with_window", ui_scale_with_window, 1),
     BOOL("popup_windows", popup_windows, 1),
+    STR("board.picture", board_picture, "theme"),           // a picture of assets/textures/boards over any theme's board ("theme": the theme's own)
+    STR("board.stone_pictures", stone_pictures, "theme"),   // pictures of assets/textures/stones for the stones ("theme": the theme's drawn stones)
+    BOOL("board.offset_stones", offset_stones, 0),          // stones sit slightly off their points, as on a real board
+    STR("sound.set", sound_set, "vgs"),                     // a folder of assets/sounds ("none": silence)
+    FLOAT("sound.volume", sound_volume, 0.5, 0.0, 1.0),
     STR("engine", engine, ""),
     STR("engine2", engine2, ""),
     STR("ai.engine", ai_engine, ""),

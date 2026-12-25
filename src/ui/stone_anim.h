@@ -33,5 +33,14 @@ typedef struct StoneLook {
 
 void stone_anim_update(StoneAnim *anim, const Board *board, f64 now);
 StoneLook stone_anim_placed(const StoneAnim *anim, i32 index, f64 now);   // a stone on the board
+
+// How far a stone sits off its point when stones are drawn slightly off (Settings -> Board): in
+// cells, each way within STONE_OFFSET_MAX. The same for a point and colour every time, so a
+// stone never moves while it lies there; small enough that neighbours hardly touch.
+#define STONE_OFFSET_MAX 0.05f
+typedef struct StoneOffset {
+    f32 x, y;
+} StoneOffset;
+StoneOffset stone_offset(i32 index, Stone color);
 StoneLook stone_anim_ghost(const StoneGhost *ghost, f64 now);             // a removed one
 f32 stone_anim_marker(const StoneAnim *anim, i32 index, f64 now);         // last-move marker grows in after the stone (0..1)

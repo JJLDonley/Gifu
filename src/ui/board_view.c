@@ -49,7 +49,28 @@ static Point point_at(const BoardGeometry *g, Vector2 pos) {
 
 // ---- Stones -------------------------------------------------------------------------------
 
-static void draw_stone(const Theme *t, Vector2 c, f32 r, Stone color, f32 alpha) {
+// Where a stone sits: its point, or slightly off it (Settings -> Board), as stones lie on a real board.
+static Vector2 stone_center(const Ui *ui, const BoardGeometry *g, Point p, Stone color) {
+    Vector2 c = point_center(g, p);
+    if (!ui->app->config.offset_stones || color == STONE_EMPTY) return c;
+    StoneOffset o = stone_offset(p.y * g->width + p.x, color);
+    return (Vector2){ c.x + o.x * g->cell, c.y + o.y * g->cell };
+}
+
+// The part of the board's picture the board shows: the widest piece of the board's own shape, from the middle.
+static Rectangle board_picture_source(Texture2D tex, Rectangle board) {
+    f32 w = (f32)tex.width, h = (f32)tex.height;
+    if (board.width <= 0 || board.height <= 0) return (Rectangle){ 0, 0, w, h };
+    f32 shape = board.width / board.height;
+    if (w / h > shape) return (Rectangle){ (w - h * shape) * 0.5f, 0, h * shape, h };
+    return (Rectangle){ 0, (h - w / shape) * 0.5f, w, w / shape };
+}
+
+// Lines and coordinates on a board picture: dark, whatever the theme's board is.
+static const Color BOARD_PICTURE_INK = { 28, 22, 16, 235 };
+
+static void draw_stone(const Ui *ui, Vector2 c, f32 r, Stone color, f32 alpha) {
+    const Theme *t = ui->theme;
     const ThemeColors *col = &t->colors;
     Color fill = color == STONE_BLACK ? col->black_stone : col->white_stone;
     Color edge = color == STONE_BLACK ? col->black_stone_edge : col->white_stone_edge;
@@ -58,6 +79,12 @@ static void draw_stone(const Theme *t, Vector2 c, f32 r, Stone color, f32 alpha)
 
     if (t->stones.shadow > 0 && alpha > 0.6f) {
         DrawCircleV((Vector2){ c.x + r * 0.10f, c.y + r * 0.14f }, r * 1.02f, color_with_alpha(BLACK, t->stones.shadow * alpha));
+    }
+    if (ui->stone_textures[0].id && ui->stone_textures[1].id) {   // the stones' pictures (Settings -> Board)
+        Texture2D picture = ui->stone_textures[color == STONE_BLACK ? 0 : 1];
+        DrawTexturePro(picture, (Rectangle){ 0, 0, (f32)picture.width, (f32)picture.height }, (Rectangle){ c.x - r, c.y - r, r * 2.0f, r * 2.0f },
+                       (Vector2){ 0, 0 }, 0, color_with_alpha(WHITE, alpha));
+        return;
     }
     switch (t->stones.style) {
         case STONE_STYLE_GLOSSY: {
@@ -114,6 +141,10 @@ static void draw_surface(Ui *ui, const BoardGeometry *g) {
     const Theme *t = ui->theme;
     f32 radius = ui_px(ui, t->shape.radius * 0.5f);
     f32 roundness = radius * 2.0f / fminf(g->board.width, g->board.height);
+    if (ui->board_picture && ui->board_texture.id) {   // the board's picture (Settings -> Board), as it is
+        DrawTexturePro(ui->board_texture, board_picture_source(ui->board_texture, g->board), g->board, (Vector2){ 0, 0 }, 0, WHITE);
+        return;
+    }
     switch (t->board.style) {
         case BOARD_STYLE_WOOD:
         case BOARD_STYLE_IMAGE:
@@ -155,8 +186,8 @@ static void draw_surface(Ui *ui, const BoardGeometry *g) {
 static void draw_grid(Ui *ui, const BoardGeometry *g, bool coords) {
     const Theme *t = ui->theme;
     f32 lw = fmaxf(1.0f, t->board.line_width * ui->scale * fminf(1.4f, g->cell / 32.0f));
-    Color line = t->colors.board_line;
-    bool neon = t->board.style == BOARD_STYLE_NEON;
+    Color line = ui->board_picture ? BOARD_PICTURE_INK : t->colors.board_line;
+    bool neon = t->board.style == BOARD_STYLE_NEON && !ui->board_picture;
     for (i32 x = 0; x < g->width; ++x) {
         f32 w = (x == 0 || x == g->width - 1) ? lw * 1.8f : lw;
         Vector2 a = point_center(g, (Point){ (i8)x, 0 }), b = point_center(g, (Point){ (i8)x, (i8)(g->height - 1) });
@@ -184,7 +215,7 @@ static void draw_grid(Ui *ui, const BoardGeometry *g, bool coords) {
     }
     if (!coords) return;
     f32 size = fmaxf(9.0f, g->cell * 0.36f);
-    Color label = t->colors.board_label;
+    Color label = ui->board_picture ? BOARD_PICTURE_INK : t->colors.board_label;
     char text[16];
     for (i32 x = 0; x < g->width; ++x) {
         snprintf(text, sizeof(text), "%c", GTP_COLUMNS[x]);
@@ -313,7 +344,7 @@ static void draw_pv(Ui *ui, const BoardGeometry *g, const Candidate *cand, Stone
         Point p = cand->pv[i];
         if (!point_is_pass(p) && board_play(&b, (Move){ color, p }, (BoardRules){ .allow_suicide = true }) == MOVE_OK) {
             Vector2 c = point_center(g, p);
-            draw_stone(ui->theme, c, g->cell * 0.48f, color, 0.92f);
+            draw_stone(ui, c, g->cell * 0.48f, color, 0.92f);
             snprintf(num, sizeof(num), "%d", i + 1);
             Color text = color == STONE_BLACK ? ui->theme->colors.white_stone : ui->theme->colors.black_stone;
             font_draw_centered(ui->fonts, FONT_UI_BOLD, g->cell * 0.40f, sv(num), c, text);
@@ -332,7 +363,8 @@ static u64 layer_key(Ui *ui, Rectangle bounds, const Board *board) {
     u64 h = 1469598103934665603ull;
     u64 parts[] = { (u64)bounds.width, (u64)bounds.height, (u64)board->width, (u64)board->height,
                     ui_show_coordinates(ui), (u64)(uintptr_t)ui->theme, (u64)(ui->scale * 1000.0f),
-                    ui->board_texture.id, ui->background.paper.id, ui->language_version, ui->theme_editor.version };
+                    ui->board_texture.id, ui->background.paper.id, ui->language_version, ui->theme_editor.version,
+                    ui->pictures_version, ui->board_picture };
     for (i32 i = 0; i < (i32)countof(parts); ++i) h = (h ^ parts[i]) * 1099511628211ull;
     return h;
 }
@@ -368,6 +400,8 @@ static void rebuild_layer(Ui *ui, Rectangle bounds, const Board *board) {
 void board_view_prepare(Ui *ui) {
     const Board *board = &ui->app->tree->current->board;
     stone_anim_update(&ui->stone_anim, board, GetTime());
+    ui_sync_pictures(ui);
+    ui_sound_board(ui, board);
     Clay_ElementData data = Clay_GetElementData(CLAY_ID("Board"));
     if (!data.found) return;
     Rectangle bounds = { roundf(data.boundingBox.x), roundf(data.boundingBox.y), roundf(data.boundingBox.width),
@@ -471,6 +505,13 @@ static Color mark_ink(const Theme *t, Stone under) {
 static void draw_board_patch(Ui *ui, const BoardGeometry *g, Rectangle r) {
     const Theme *t = ui->theme;
     Texture2D tex = { 0 };
+    if (ui->board_picture && ui->board_texture.id && g->board.width > 0 && g->board.height > 0) {
+        Rectangle part = board_picture_source(ui->board_texture, g->board);
+        f32 sx = part.width / g->board.width, sy = part.height / g->board.height;
+        Rectangle src = { part.x + (r.x - g->board.x) * sx, part.y + (r.y - g->board.y) * sy, r.width * sx, r.height * sy };
+        DrawTexturePro(ui->board_texture, src, r, (Vector2){ 0, 0 }, 0, WHITE);
+        return;
+    }
     if ((t->board.style == BOARD_STYLE_WOOD || t->board.style == BOARD_STYLE_IMAGE) && ui->board_texture.id) tex = ui->board_texture;
     if (t->board.style == BOARD_STYLE_PAPER && ui->background.paper.id) tex = ui->background.paper;
     if (!tex.id || g->board.width <= 0 || g->board.height <= 0) {
@@ -571,7 +612,7 @@ static void board_draw_markup(Ui *ui, const BoardGeometry *g, const Markup *m, c
     f32 w = fmaxf(1.5f, g->cell * 0.07f);
     for (i32 i = 0; i < n; ++i) {
         Stone under = (Stone)board->cells[i];
-        Vector2 p = point_center(g, board_point(board, i));
+        Vector2 p = stone_center(ui, g, board_point(board, i), under);   // (a mark on a stone sits on the stone)
         Color ink = mark_ink(t, under);
         f32 r = g->cell * 0.26f;
         switch ((MarkShape)m->shape[i]) {
@@ -655,12 +696,12 @@ static void draw_board(void *user, Rectangle bounds) {
         if (gh->point.x >= board->width || gh->point.y >= board->height) continue;
         if (board_at(board, gh->point) != STONE_EMPTY) continue;
         StoneLook look = stone_anim_ghost(gh, now);
-        draw_stone(ui->theme, point_center(&g, gh->point), r * look.scale, gh->color, look.alpha);
+        draw_stone(ui, stone_center(ui, &g, gh->point, gh->color), r * look.scale, gh->color, look.alpha);
     }
     for (i32 i = 0; i < board->width * board->height; ++i) {
         if (board->cells[i] == STONE_EMPTY) continue;
         StoneLook look = stone_anim_placed(sa, i, now);
-        draw_stone(ui->theme, point_center(&g, board_point(board, i)), r * look.scale, (Stone)board->cells[i], look.alpha);
+        draw_stone(ui, stone_center(ui, &g, board_point(board, i), (Stone)board->cells[i]), r * look.scale, (Stone)board->cells[i], look.alpha);
     }
     // Move numbers (stones still on the board, latest number wins; all of them or the
     // last N moves), else last-move marker.
@@ -680,7 +721,7 @@ static void draw_board(void *user, Rectangle bounds) {
             Color fg = board->cells[i] == STONE_BLACK ? ui->theme->colors.white_stone : ui->theme->colors.black_stone;
             if (node->has_move && board_index(board, node->move.point) == i) fg = ui->theme->colors.last_move;
             font_draw_centered(ui->fonts, FONT_UI_BOLD, g.cell * (numbers[i] >= 100 ? 0.34f : 0.42f), sv(text),
-                               point_center(&g, board_point(board, i)), fg);
+                               stone_center(ui, &g, board_point(board, i), (Stone)board->cells[i]), fg);
         }
     }
     Markup *markup = arena_new(&ui->frame, Markup);
@@ -688,7 +729,8 @@ static void draw_board(void *user, Rectangle bounds) {
     if (numbers_mode == 0 && node->has_move && !point_is_pass(node->move.point)) {
         i32 i = board_index(board, node->move.point);
         if (!markup->shape[i] && !markup->label[i].text[0]) {   // a mark on the last move replaces the marker
-            DrawCircleV(point_center(&g, node->move.point), g.cell * 0.16f * stone_anim_marker(&ui->stone_anim, i, now), ui->theme->colors.last_move);
+            DrawCircleV(stone_center(ui, &g, node->move.point, (Stone)board->cells[i]), g.cell * 0.16f * stone_anim_marker(&ui->stone_anim, i, now),
+                        ui->theme->colors.last_move);
         }
     }
     board_draw_markup(ui, &g, markup, board);
@@ -735,9 +777,9 @@ static void draw_board(void *user, Rectangle bounds) {
                 Vector2 c = point_center(&g, from);
                 DrawRing(c, r * 0.92f, r * 1.05f, 0, 360, 36, ui->theme->colors.accent);
             }
-            if (inside && board_at(board, hp) == STONE_EMPTY) draw_stone(ui->theme, point_center(&g, hp), r, moving->move.color, 0.7f);
+            if (inside && board_at(board, hp) == STONE_EMPTY) draw_stone(ui, point_center(&g, hp), r, moving->move.color, 0.7f);
         } else if (inside && board_at(board, hp) == STONE_EMPTY && board_check(board, (Move){ node->to_play, hp }, app->tree->rules) == MOVE_OK) {
-            draw_stone(ui->theme, point_center(&g, hp), r, node->to_play, 0.45f);
+            draw_stone(ui, point_center(&g, hp), r, node->to_play, 0.45f);
         }
     }
     if (ui->region_dragging) draw_region(ui, &g, ui->region_start, ui->region_end, false);

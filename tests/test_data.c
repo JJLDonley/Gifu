@@ -317,6 +317,41 @@ static void test_settings_keys(void) {
                 if (sexpr_is_list(f, "custom_engines")) continue;   // the user's own engines: their own file
                 if (!config_field(k)) fprintf(stderr, "    forms.lisp:%d: unknown settings key '%.*s'\n", f->line, SV_ARG(k));
                 CHECK(config_field(k) != NULL);
+                // The sounds and pictures offered are files of assets/: every option has its own.
+                static const struct {
+                    const char *key, *first, *second;   // the files of an option VALUE (%.*s)
+                    const char *none;                   // the option that names no file
+                } FILES[] = {
+                    { "sound.set", "sounds/%.*s/stone1.mp3", "sounds/%.*s/capture1.mp3", "none" },
+                    { "board.picture", "textures/boards/%.*s.png", NULL, "theme" },
+                    { "board.stone_pictures", "textures/stones/%.*s-black.png", "textures/stones/%.*s-white.png", "theme" },
+                };
+                for (int a = 0; a < (int)countof(FILES); ++a) {
+                    if (!sv_eq(k, sv(FILES[a].key))) continue;
+                    int options = 0;
+                    for (const Sexpr *o = sexpr_next_child(f, NULL); o; o = sexpr_next_child(f, o)) {
+                        const Sexpr *value = sexpr_is_list(o, "option") ? sexpr_next_arg(o, NULL) : NULL;
+                        if (!value) continue;
+                        options++;
+                        if (sv_eq(value->text, sv(FILES[a].none))) continue;
+                        const char *names[] = { FILES[a].first, FILES[a].second };
+                        for (int n = 0; n < 2; ++n) {
+                            if (!names[n]) continue;
+                            String relative = string_format(names[n], SV_ARG(value->text));
+                            String file = asset_path(string_sv(&relative));
+                            String bytes = { 0 };
+                            bool there = os_read_file(string_sv(&file), &bytes) && bytes.len > 0;
+                            if (!there) fprintf(stderr, "    forms.lisp:%d: no file %s\n", o->line, string_cstr(&file));
+                            CHECK(there);
+                            string_free(&bytes);
+                            string_free(&file);
+                            string_free(&relative);
+                        }
+                    }
+                    CHECK(options >= 2);
+                    const ConfigField *field = config_field(k);   // the default is one of the options' files too
+                    CHECK(field && field->default_string);
+                }
             }
         }
     }

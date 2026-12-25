@@ -36,6 +36,16 @@
       (option -1 All) (option 1 "1") (option 5 "5") (option 10 "10") (option 0 None))
     (bool board.show_branches :label command.view.branches :fallback "Branch moves")
     (bool board.drag_stones :label settings.drag_stones :fallback "Drag stones to move them (edits the game)")
+    ;; Pictures of assets/textures/boards and assets/textures/stones, over any theme ("theme": the theme's own).
+    (choice board.picture :columns 3 :label settings.board_picture :fallback "Board picture"
+      (option theme "Theme's") (option kaya Kaya) (option kaya-light "Light kaya"))
+    (choice board.stone_pictures :columns 4 :label settings.stone_pictures :fallback "Stone pictures"
+      (option theme "Theme's") (option shell "Slate and shell") (option soft Soft) (option sabaki Sabaki))
+    (bool board.offset_stones :label settings.offset_stones :fallback "Stones slightly off their points")
+    ;; A folder of assets/sounds: a stone placed, stones captured.
+    (choice sound.set :columns 3 :label settings.sound_set :fallback "Stone sounds"
+      (option vgs "Variant Go Server") (option sabaki Sabaki) (option none None))
+    (number sound.volume :min 0 :max 1 :step 0.1 :format "%.1f" :label settings.sound_volume :fallback "Sound volume")
     (choice rules :columns 3 :label label.rules :fallback Rules
       (option chinese Chinese)
       (option japanese Japanese)

@@ -30,7 +30,8 @@ typedef struct BoardGeometry {
 // ---- Text editing ----------------------------------------------------------------------------
 
 #include "ui/text_edit.h"
-#include "ui/stone_anim.h"   // TextEdit (editing model, no raylib)
+#include "ui/stone_anim.h"
+#include "ui/sound.h"   // TextEdit (editing model, no raylib)
 
 
 
@@ -120,6 +121,12 @@ typedef struct Ui {
     Background background;
     Texture2D board_texture;
     String board_texture_for;
+    u64 pictures_version;          // counts the pictures' reloads (the board's cached layer follows it)
+    bool board_picture;            // the board shows the picture chosen in Settings -> Board, whatever the theme's board is
+    Texture2D stone_textures[2];   // black, white: the stone pictures chosen in Settings -> Board (id 0: the theme's drawn stones)
+    String stone_textures_for;
+    MoveSoundState move_sound;     // the board seen last, for the sound of a move (move_sound.c)
+    UiSounds sounds;               // sound.c
     // Layout tree (assets/data/layout.lisp or <config_dir>/layout.lisp).
     Arena layout_arena;
     const Sexpr *layout_root;
@@ -301,6 +308,7 @@ bool ui_init(Ui *ui, App *app);
 void ui_shutdown(Ui *ui);
 void ui_frame(Ui *ui);
 void ui_apply_theme(Ui *ui, isize index);
+void ui_sync_pictures(Ui *ui);   // the board's and the stones' pictures, as the theme and Settings -> Board have them
 void ui_reload_themes(Ui *ui);   // built-in + user themes, again (after saving one)
 void theme_editor_open(Ui *ui);
 void theme_editor_cancel(Ui *ui);

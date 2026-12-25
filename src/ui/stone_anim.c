@@ -49,3 +49,10 @@ f32 stone_anim_marker(const StoneAnim *a, i32 index, f64 now) {
     f32 t = progress(a->born[index], now, STONE_IN_SECONDS);
     return ease_out_back(CLAMP(t * 1.2f - 0.2f, 0.0f, 1.0f));
 }
+
+StoneOffset stone_offset(i32 index, Stone color) {
+    u32 h = (u32)index * 2654435761u ^ ((u32)color + 1u) * 40503u;
+    h ^= h >> 15, h *= 2246822519u, h ^= h >> 13;
+    f32 x = (f32)(h & 0xffu) / 255.0f, y = (f32)((h >> 8) & 0xffu) / 255.0f;   // 0..1 each
+    return (StoneOffset){ (x * 2.0f - 1.0f) * STONE_OFFSET_MAX, (y * 2.0f - 1.0f) * STONE_OFFSET_MAX };
+}
