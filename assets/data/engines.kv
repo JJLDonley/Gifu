@@ -14,15 +14,35 @@ katago-opencl.config = ${root}/katago/${platform}-opencl/default_gtp.cfg
 katago-opencl.analysis_config = ${root}/katago/${platform}-opencl/analysis_example.cfg
 katago-opencl.human_model = ${root}/katago/networks/human
 
+# One profile for each engine build Engine -> Download engines... offers (installer.c BACKENDS):
+# a build shows in the engine lists once it is downloaded. The NVIDIA CUDA build also needs
+# NVIDIA's CUDA and cuDNN libraries on the computer.
+katago-cuda.name = KataGo · CUDA
+katago-cuda.kind = katago-gtp
+katago-cuda.device = gpu
+katago-cuda.program = ${root}/katago/${platform}-cuda/katago${exe}
+katago-cuda.model = ${root}/katago/networks
+katago-cuda.config = ${root}/katago/${platform}-cuda/default_gtp.cfg
+katago-cuda.analysis_config = ${root}/katago/${platform}-cuda/analysis_example.cfg
+katago-cuda.human_model = ${root}/katago/networks/human
+
 katago-cpu.name = KataGo · CPU
 katago-cpu.kind = katago-gtp
 katago-cpu.device = cpu
-katago-cpu.platforms = linux
-katago-cpu.program = ${root}/katago/linux-eigenavx2/katago
+katago-cpu.program = ${root}/katago/${platform}-eigenavx2/katago${exe}
 katago-cpu.model = ${root}/katago/networks
-katago-cpu.config = ${root}/katago/linux-eigenavx2/default_gtp.cfg
-katago-cpu.analysis_config = ${root}/katago/linux-eigenavx2/analysis_example.cfg
+katago-cpu.config = ${root}/katago/${platform}-eigenavx2/default_gtp.cfg
+katago-cpu.analysis_config = ${root}/katago/${platform}-eigenavx2/analysis_example.cfg
 katago-cpu.human_model = ${root}/katago/networks/human
+
+katago-cpu-compatible.name = KataGo · CPU (compatible)
+katago-cpu-compatible.kind = katago-gtp
+katago-cpu-compatible.device = cpu
+katago-cpu-compatible.program = ${root}/katago/${platform}-eigen/katago${exe}
+katago-cpu-compatible.model = ${root}/katago/networks
+katago-cpu-compatible.config = ${root}/katago/${platform}-eigen/default_gtp.cfg
+katago-cpu-compatible.analysis_config = ${root}/katago/${platform}-eigen/analysis_example.cfg
+katago-cpu-compatible.human_model = ${root}/katago/networks/human
 
 # KataGo on another machine, reached over a WebSocket that speaks KataGo's analysis protocol
 # (the address is Settings -> Engine; it is the user's own and may hold a key). The program is
@@ -48,6 +68,15 @@ katago-human.model = ${root}/katago/networks
 katago-human.human_model = ${root}/katago/networks/human
 katago-human.human_required = true
 katago-human.config = ${root}/katago/${platform}-opencl/gtp_human5k_example.cfg
+
+katago-human-cuda.name = KataGo · Human CUDA
+katago-human-cuda.kind = katago-gtp
+katago-human-cuda.device = gpu
+katago-human-cuda.program = ${root}/katago/${platform}-cuda/katago${exe}
+katago-human-cuda.model = ${root}/katago/networks
+katago-human-cuda.human_model = ${root}/katago/networks/human
+katago-human-cuda.human_required = true
+katago-human-cuda.config = ${root}/katago/${platform}-cuda/gtp_human5k_example.cfg
 
 # Leela 0.11 (Gian-Carlo Pascutto, 2017; MIT), rebuilt and shipped with Gifu (leela/):
 # an opponent to play against (Settings -> AI play picks it). Its network learned from

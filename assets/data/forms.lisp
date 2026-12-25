@@ -76,7 +76,7 @@
       (option influence "Influence")
       (option fighting "Fighting")
       (option calm "Calm"))
-    (choice ai.human_profile :when "ai.engine=,ai.style=human|ai.engine=katago-human" :dropdown :label settings.ai_human_rank :fallback "Human-like: plays like"
+    (choice ai.human_profile :when "ai.engine=,ai.style=human|ai.engine=katago-human|ai.engine=katago-human-cuda" :dropdown :label settings.ai_human_rank :fallback "Human-like: plays like"
       (option rank_20k 20k) (option rank_15k 15k) (option rank_10k 10k) (option rank_7k 7k) (option rank_5k 5k)
       (option rank_3k 3k) (option rank_1k 1k) (option rank_1d 1d) (option rank_3d 3d) (option rank_5d 5d)
       (option rank_7d 7d) (option rank_9d 9d) (option proyear_2023 "Pro 2023"))
@@ -199,7 +199,7 @@
       (option influence "Influence")
       (option fighting "Fighting")
       (option calm "Calm"))
-    (choice ai.human_profile :when "ai.engine=,ai.style=human|ai.engine=katago-human" :dropdown :label settings.ai_human_rank :fallback "Human-like: plays like"
+    (choice ai.human_profile :when "ai.engine=,ai.style=human|ai.engine=katago-human|ai.engine=katago-human-cuda" :dropdown :label settings.ai_human_rank :fallback "Human-like: plays like"
       (option rank_20k 20k) (option rank_15k 15k) (option rank_10k 10k) (option rank_7k 7k) (option rank_5k 5k)
       (option rank_3k 3k) (option rank_1k 1k) (option rank_1d 1d) (option rank_3d 3d) (option rank_5d 5d)
       (option rank_7d 7d) (option rank_9d 9d) (option proyear_2023 "Pro 2023"))))

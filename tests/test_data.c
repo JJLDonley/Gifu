@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "app/config.h"
+#include "app/installer.h"
 #include "base/sexpr.h"
 #include "app/i18n.h"
 #include "base/kv.h"
@@ -172,6 +173,17 @@ static void test_engine_profiles(void) {
                                                         "leela-opencl-q8", "leela-opencl-q6", NULL };
          *id; ++id) {
         CHECK(engine_profiles_find(&profiles, sv(*id)) != NULL);
+    }
+    // Every engine build the download window offers has a profile: a downloaded build can be chosen.
+    for (isize b = 0; b < katago_backend_count(); ++b) {
+        String folder = string_format("/katago/%s-%s/katago", os_platform_name(), katago_backend_at(b)->dir);
+        bool found = false;
+        vec_foreach(EngineProfile, p, &profiles) {
+            if (sv_find(string_sv(&p->program), string_sv(&folder)) >= 0 && p->analysis_config.len && !p->human_required) found = true;
+        }
+        if (!found) fprintf(stderr, "    no engine profile for the %s build\n", katago_backend_at(b)->id);
+        CHECK(found);
+        string_free(&folder);
     }
     // Every engine list: GPU profiles first, then CPU ones; each shipped profile says which.
     for (isize i = 0; i < profiles.len; ++i) {
