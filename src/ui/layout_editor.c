@@ -3,14 +3,27 @@
 // <config_dir>/layout.lisp right away and reloaded, so the window behind the
 // dialog shows it live. "Undo changes" restores what was there when the dialog
 // opened; "Reset to default" removes the user file.
+//
+// As a window of its own (app/window_link.h) the editor's window writes nothing: every change is sent to
+// the app ("layout_apply" and the other layout_* calls below), which writes the files as it does here and
+// tells the window to read the layout again.
 #include "ui/ui.h"
+#include "app/window_link.h"
 
 #include <math.h>
 #include <stdio.h>
 
 static StringView tr(Ui *ui, const char *key, const char *fallback) { return app_tr(ui->app, key, fallback); }
 
-static String user_layout_path(const Ui *ui) { return path_join(string_sv(&ui->app->config_dir), SV("layout.lisp")); }
+// The user's file of the layout in use, the one every change is written to (layout_write_user): layout.lisp,
+// or, while a preset is in use (the game layout), the user's copy of that preset.
+static String user_layout_path(const Ui *ui) {
+    if (!ui->layout_preset.len) return path_join(string_sv(&ui->app->config_dir), SV("layout.lisp"));
+    String rel = string_format("layouts/" SV_FMT ".lisp", SV_ARG(string_sv(&ui->layout_preset)));
+    String path = path_join(string_sv(&ui->app->config_dir), string_sv(&rel));
+    string_free(&rel);
+    return path;
+}
 
 // (Re)reads the model from the layout file the app uses now.
 static bool load_model(Ui *ui) {
@@ -30,6 +43,14 @@ static bool load_model(Ui *ui) {
 static void apply(Ui *ui) {
     LayoutEditor *e = &ui->layout_editor;
     String text = layout_model_write(string_sv(&e->source), &e->model);
+    if (ui->app->options.window.len) {   // a window of its own: the app writes it, then says to read it again
+        String args = { 0 };
+        window_field_write(&args, string_sv(&text));
+        window_client_call(ui->app, "layout_apply", string_sv(&args));
+        string_free(&args);
+        string_free(&text);
+        return;
+    }
     layout_write_user(ui, string_sv(&text));
     string_free(&text);
     load_model(ui);   // positions refer to the new text
@@ -59,6 +80,7 @@ void layout_editor_close(Ui *ui) {
 }
 
 static void undo_changes(Ui *ui) {
+    if (window_client_call(ui->app, "layout_undo", SV(""))) return;   // (a window of its own: the app does it)
     LayoutEditor *e = &ui->layout_editor;
     String path = user_layout_path(ui);
     if (e->had_user_file) {
@@ -72,6 +94,7 @@ static void undo_changes(Ui *ui) {
 }
 
 static void reset_default(Ui *ui) {
+    if (window_client_call(ui->app, "layout_reset", SV(""))) return;
     String path = user_layout_path(ui);
     os_remove(string_sv(&path));
     string_free(&path);
@@ -88,14 +111,27 @@ static String preset_dir(const Ui *ui, bool user) {
     return user ? path_join(string_sv(&ui->app->config_dir), SV("layouts")) : path_join(string_sv(&ui->app->assets_dir), SV("data/layouts"));
 }
 
-static void apply_preset(Ui *ui, StringView file) {
+// A preset's file as the app is asked for it: whether it is the user's own, and its name. No folder is sent.
+static bool ask_preset(Ui *ui, const char *call, bool user, StringView file) {
+    if (!ui->app->options.window.len) return false;
+    String args = string_from(user ? SV("1") : SV("0"));
+    window_field_write(&args, path_basename(file));
+    window_client_call(ui->app, call, string_sv(&args));
+    string_free(&args);
+    return true;
+}
+
+static void apply_preset(Ui *ui, StringView file, bool user) {
+    if (ask_preset(ui, "layout_preset", user, file)) return;
     String text = { 0 };
     if (!os_read_file(file, &text)) {
         app_set_status(ui->app, "Cannot read " SV_FMT, SV_ARG(file));
         return;
     }
     String path = user_layout_path(ui);
-    os_make_dirs(string_sv(&ui->app->config_dir));
+    String dir = ui->layout_preset.len ? preset_dir(ui, true) : string_from(string_sv(&ui->app->config_dir));
+    os_make_dirs(string_sv(&dir));
+    string_free(&dir);
     if (os_write_file(string_sv(&path), string_sv(&text))) app_set_status(ui->app, "Layout: " SV_FMT, SV_ARG(path_basename(file)));
     string_free(&path);
     string_free(&text);
@@ -116,6 +152,13 @@ static void save_preset(Ui *ui) {
     stem[n] = '\0';
     if (n == 0) {
         app_set_status(ui->app, "Give the preset a name first");
+        return;
+    }
+    if (ui->app->options.window.len) {
+        String args = { 0 };
+        window_field_write(&args, sv(stem));
+        window_client_call(ui->app, "layout_save_preset", string_sv(&args));
+        string_free(&args);
         return;
     }
     String dir = preset_dir(ui, true);
@@ -147,8 +190,9 @@ static void preset_row(Ui *ui) {
                 StringView label = arena_format(&ui->frame, SV_FMT, SV_ARG(app_tr(ui->app, key, string_cstr(&fallback))));
                 string_free(&fallback);
                 String file = path_join(string_sv(&dir), f);
-                if (ui_button(ui, CLAY_IDI("LayPreset", id), label, user ? BUTTON_GHOST : BUTTON_NORMAL, false, true)) apply_preset(ui, string_sv(&file));
-                if (user && ui_button(ui, CLAY_IDI("LayPresetDel", id), SV("@close"), BUTTON_GHOST, false, true)) {
+                if (ui_button(ui, CLAY_IDI("LayPreset", id), label, user ? BUTTON_GHOST : BUTTON_NORMAL, false, true)) apply_preset(ui, string_sv(&file), user == 1);
+                if (user && ui_button(ui, CLAY_IDI("LayPresetDel", id), SV("@close"), BUTTON_GHOST, false, true) &&
+                    !ask_preset(ui, "layout_delete_preset", true, string_sv(&file))) {
                     os_remove(string_sv(&file));
                     app_set_status(ui->app, "Preset deleted: " SV_FMT, SV_ARG(stem));
                 }
@@ -267,6 +311,7 @@ static void body(Ui *ui, void *user) {
     }
 
     f32 page_h = fminf(ui_px(ui, 520), (f32)GetScreenHeight() * 0.62f);
+    if (ui->app->options.window.len) page_h = fmaxf(ui_px(ui, 240), (f32)GetScreenHeight() - ui_px(ui, 200));   // a window of its own: all of it
     CLAY({ .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(page_h) }, .childGap = ui_u16(ui, 14) } }) {
         // Panels shown one above the other.
         CLAY(list_column(ui, CLAY_ID("LayStack"), 0)) {
@@ -388,4 +433,82 @@ void layout_editor_dialog(Ui *ui) {
         }
     }
     ui_modal_shell(ui, tr(ui, "layout_editor.title", "Customize layout"), 1180, body, footer, NULL);
+}
+
+// ---- The editor as a window of its own ----------------------------------------------------------------
+
+// The app tells the editor's window to read the layout again: which preset is in use goes with it.
+void layout_editor_tell(Ui *ui) {
+    String text = string_from(SV("layout"));
+    window_field_write(&text, string_sv(&ui->layout_preset));
+    app_window_tell(ui->app, SV("layout_editor"), string_sv(&text));
+    string_free(&text);
+}
+
+// The window: the layout changed in the app (or the window has just opened).
+void layout_editor_told(Ui *ui, StringView preset_field) {
+    String preset = { 0 };
+    if (!window_field_read(&preset_field, &preset)) return;
+    if (sv_eq(string_sv(&preset), string_sv(&ui->layout_preset))) layout_load(ui);
+    else layout_use_preset(ui, string_sv(&preset));
+    string_free(&preset);
+    if (ui->layout_editor.open) load_model(ui);
+}
+
+// A preset's file from the name a window sent: a plain "<name>.lisp" in one of the two preset folders.
+static bool preset_file(const Ui *ui, StringView *args, String *file) {
+    bool user = sv_eq(sv_chop_token(args), SV("1"));
+    String name = { 0 };
+    bool ok = window_field_read(args, &name) && name.len > 5 && sv_ends_with(string_sv(&name), SV(".lisp")) &&
+              sv_find_char(string_sv(&name), '/') < 0 && sv_find_char(string_sv(&name), '\\') < 0 && sv_find_char(string_sv(&name), ':') < 0 &&
+              sv_find(string_sv(&name), SV("..")) < 0;
+    if (ok) {
+        String dir = preset_dir(ui, user);
+        string_free(file);
+        *file = path_join(string_sv(&dir), string_sv(&name));
+        string_free(&dir);
+    }
+    string_free(&name);
+    return ok;
+}
+
+// The app: what the editor's own window asks. The app keeps what was there when the window made its first
+// change (Undo changes), as it does when the editor opens inside its window.
+bool layout_editor_call(Ui *ui, StringView name, StringView args) {
+    if (!sv_starts_with(name, SV("layout_"))) return false;
+    LayoutEditor *e = &ui->layout_editor;
+    if (ui->dialog == UI_DIALOG_LAYOUT_EDITOR) return true;   // (edited here)
+    if (!e->open) {
+        String path = user_layout_path(ui);
+        string_free(&e->original_user);
+        e->had_user_file = os_read_file(string_sv(&path), &e->original_user);
+        string_free(&path);
+        if (!load_model(ui)) return true;
+        e->open = true;
+    }
+    String text = { 0 };
+    if (sv_eq(name, SV("layout_apply"))) {
+        if (window_field_read(&args, &text)) {
+            layout_write_user(ui, string_sv(&text));
+            load_model(ui);
+        }
+    } else if (sv_eq(name, SV("layout_undo"))) {
+        undo_changes(ui);
+    } else if (sv_eq(name, SV("layout_reset"))) {
+        reset_default(ui);
+    } else if (sv_eq(name, SV("layout_preset"))) {
+        if (preset_file(ui, &args, &text)) apply_preset(ui, string_sv(&text), false);
+    } else if (sv_eq(name, SV("layout_delete_preset"))) {
+        if (sv_starts_with(args, SV("1")) && preset_file(ui, &args, &text) && os_remove(string_sv(&text))) {   // (the user's own only)
+            app_set_status(ui->app, "Preset deleted: " SV_FMT, SV_ARG(path_basename(string_sv(&text))));
+        }
+    } else if (sv_eq(name, SV("layout_save_preset"))) {
+        if (window_field_read(&args, &text)) {
+            text_edit_set(&e->preset_name, string_sv(&text));
+            save_preset(ui);
+        }
+    }
+    string_free(&text);
+    layout_editor_tell(ui);
+    return true;
 }

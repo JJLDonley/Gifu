@@ -89,6 +89,7 @@ typedef struct WindowUi {
     bool (*call)(void *ui, StringView name, StringView args);              // the app: a button of a pop-up; false: no such call
     void (*apply)(void *ui, StringView state);                             // the window: what the app sent
     void (*tell)(void *ui, StringView text);                               // the window: a word from the app ("tab 3")
+    void (*closed)(void *ui, const struct WindowKind *kind);               // the app: that pop-up's window is gone
 } WindowUi;
 
 typedef struct App {

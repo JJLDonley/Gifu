@@ -65,6 +65,7 @@ static void host_free(App *app, WindowHost *host, StringView farewell) {
         break;
     }
     if (host->kind->console) console_set_capture_analysis(false);   // (its Analysis lines filter asked for them)
+    if (app->window_ui.closed) app->window_ui.closed(app->window_ui.ui, host->kind);
     line_channel_stop(host->channel, farewell);
     string_free(&host->config);
     string_free(&host->keymap);
@@ -245,7 +246,8 @@ static void host_receive(App *app, WindowHost *h, StringView text) {
         string_clear(&h->config);     // sent back with that number, also when nothing came of the change
     } else if (sv_eq(word, SV("call"))) {
         // A pop-up's own calls carry its window's name in front ("setup_start"): no other window makes them.
-        static const char *const OWN[][2] = { { "update", "update" }, { "setup", "setup" }, { "custom", "settings" }, { "profile", "profile" } };   // the calls' first word, the window
+        static const char *const OWN[][2] = { { "update", "update" }, { "setup", "setup" }, { "custom", "settings" }, { "profile", "profile" },
+                                                { "theme", "theme_editor" }, { "layout", "layout_editor" } };   // the calls' first word, the window
         StringView name = sv_chop_token(&text);
         for (isize i = 0; i < countof(OWN); ++i) {
             StringView own = sv(OWN[i][0]);

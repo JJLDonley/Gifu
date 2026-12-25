@@ -76,6 +76,9 @@ static void test_kinds(void) {
     CHECK(settings->ui && !settings->updates);            // (its Custom engines tab)
     CHECK(!window_kind_find(SV("custom")));               // no pop-up of its own: a tab of Settings
     CHECK(window_kind_find(SV("console"))->console);
+    const WindowKind *theme = window_kind_find(SV("theme_editor"));
+    CHECK(theme && !theme->game && !theme->ui && !theme->updates && !theme->profile);
+    CHECK(window_kind_find(SV("layout_editor")) && !window_kind_find(SV("layout")));
 }
 
 // Any text as one word of a line: spaces, line ends, other alphabets, nothing at all.

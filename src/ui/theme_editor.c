@@ -1,7 +1,12 @@
 // Theme editor: edits a copy of the current theme live (the whole window and a
 // preview panel follow every change), then saves it as a user theme
 // (<config_dir>/themes/<id>.theme) or cancels back to the original.
+//
+// As a window of its own (app/window_link.h) the editor's window edits the copy and sends it to the app
+// with every change ("theme_preview"); the app draws with it, and writes or deletes the theme's file when
+// the window asks ("theme_save", "theme_delete"). The window itself writes nothing.
 #include "ui/ui.h"
+#include "app/window_link.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -118,10 +123,11 @@ void theme_editor_cancel(Ui *ui) {
     ThemeEditor *e = &ui->theme_editor;
     if (!e->open) return;
     e->open = false;
-    bool background_edited = e->background_stale;
     e->background_stale = false;
     theme_free(&e->edit);
-    if (background_edited) string_clear(&ui->background.built_for);
+    // The paper may have been built for an edited background colour (it is built when a drag ends, under the
+    // original theme's name): built again for the original.
+    string_clear(&ui->background.built_for);
     ui_apply_theme(ui, e->original_index);
     changed(ui);
 }
@@ -179,10 +185,27 @@ static void slug(StringView name, char *out, isize cap) {
     out[n] = '\0';
 }
 
+// The edit as the app is sent it: the theme it started from, then every key of the copy.
+static void edit_write(Ui *ui, String *out) {
+    ThemeEditor *e = &ui->theme_editor;
+    String text = theme_write(&e->edit, SV(""));
+    window_field_write(out, string_sv(&ui->themes.items[e->base_index].id));
+    window_field_write(out, string_sv(&text));
+    string_free(&text);
+}
+
 static void save(Ui *ui) {
     ThemeEditor *e = &ui->theme_editor;
     StringView name = sv_trim(string_sv(&e->name.text));
     if (name.len == 0) name = SV("Custom");
+    if (ui->app->options.window.len) {   // a window of its own: the app saves (and closes this window)
+        String args = { 0 };
+        edit_write(ui, &args);
+        window_field_write(&args, name);
+        window_client_call(ui->app, "theme_save", string_sv(&args));
+        string_free(&args);
+        return;
+    }
     char id[64];
     slug(name, id, (isize)sizeof(id));
     // Never shadow a shipped theme: user files with a built-in id would replace it.
@@ -219,7 +242,7 @@ static void save(Ui *ui) {
     isize index = themes_find(&ui->themes, sv(id));
     ui_apply_theme(ui, index >= 0 ? index : 0);
     changed(ui);
-    ui_close_dialog(ui);
+    if (ui->dialog == UI_DIALOG_THEME_EDITOR) ui_close_dialog(ui);
 }
 
 // ---- Widgets -------------------------------------------------------------------------------------
@@ -493,6 +516,7 @@ static void body(Ui *ui, void *user) {
         e->edit.stones.style = (StoneStyle)stones;
     }
     f32 page_h = fminf(ui_px(ui, 560), (f32)GetScreenHeight() * 0.66f);
+    if (ui->app->options.window.len) page_h = fmaxf(ui_px(ui, 240), (f32)GetScreenHeight() - ui_px(ui, 170));   // a window of its own: all of it
     CLAY({ .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(page_h) }, .childGap = ui_u16(ui, 16) } }) {
         // Colour list, by group.
         CLAY({ .layout = { .sizing = { CLAY_SIZING_FIXED(ui_px(ui, 330)), CLAY_SIZING_GROW(0) }, .layoutDirection = CLAY_TOP_TO_BOTTOM,
@@ -567,6 +591,14 @@ static String user_theme_file(const Ui *ui) {
 static void delete_theme(Ui *ui) {
     String file = user_theme_file(ui);
     if (file.len == 0) return;
+    if (ui->app->options.window.len) {   // a window of its own: the app deletes (and closes this window)
+        String args = { 0 };
+        edit_write(ui, &args);
+        window_client_call(ui->app, "theme_delete", string_sv(&args));
+        string_free(&args);
+        string_free(&file);
+        return;
+    }
     bool ok = os_remove(string_sv(&file));
     app_set_status(ui->app, ok ? "Theme deleted: %s" : "Could not delete %s", string_cstr(&file));
     string_free(&file);
@@ -580,7 +612,7 @@ static void delete_theme(Ui *ui) {
     isize index = themes_find(&ui->themes, SV("cream"));
     ui_apply_theme(ui, index >= 0 ? index : 0);
     changed(ui);
-    ui_close_dialog(ui);
+    if (ui->dialog == UI_DIALOG_THEME_EDITOR) ui_close_dialog(ui);
 }
 
 static void footer(Ui *ui, void *user) {
@@ -601,6 +633,80 @@ static void footer(Ui *ui, void *user) {
 }
 
 void theme_editor_dialog(Ui *ui) {
-    if (!ui->theme_editor.open) theme_editor_open(ui);
+    ThemeEditor *e = &ui->theme_editor;
+    if (!e->open) theme_editor_open(ui);
     ui_modal_shell(ui, tr(ui, "theme_editor.title", "Theme editor"), 1120, body, footer, NULL);
+    if (!ui->app->options.window.len || !e->open) return;
+    // A window of its own: the app follows every change, a few times a second while a slider is dragged and
+    // once more when it is let go (the app builds its paper background then).
+    bool settled = !ui->mouse_down;
+    u32 now_at = e->version * 2 + (settled ? 1u : 0u);
+    f64 now = os_time_seconds();
+    if (now_at != e->sent && (settled || now - e->sent_time > 0.1)) {
+        String args = { 0 };
+        string_push(&args, settled ? SV("1") : SV("0"));
+        edit_write(ui, &args);
+        window_client_call(ui->app, "theme_preview", string_sv(&args));
+        string_free(&args);
+        e->sent = now_at, e->sent_time = now;
+    }
+}
+
+// ---- The app's side of the editor's own window ---------------------------------------------------
+
+// Draws with the copy the window sent: `base` is the theme it started from (its textures and fonts load
+// as when it is chosen), `text` every key of the copy.
+static bool follow(Ui *ui, StringView base, StringView text, bool settled) {
+    ThemeEditor *e = &ui->theme_editor;
+    isize index = themes_find(&ui->themes, base);
+    if (index < 0 || ui->dialog == UI_DIALOG_THEME_EDITOR) return false;   // (edited here: not followed)
+    if (!e->open) {
+        e->original_index = ui->theme_index;
+        e->base_index = -1;
+        e->open = true;
+    } else {
+        theme_free(&e->edit);
+    }
+    if (e->base_index != index || ui->theme_index != index) {
+        string_clear(&ui->background.built_for);
+        ui_apply_theme(ui, index);
+        e->followed = ui->themes.items[index].colors.background;
+    }
+    e->base_index = index;
+    e->edit = theme_clone(&ui->themes.items[index]);
+    KvFile kv = { 0 };
+    kv_parse(&kv, text);
+    theme_apply_kv(&e->edit, &kv, SV("the theme editor's window"));
+    kv_free(&kv);
+    ui->theme = &e->edit;
+    Color bg = e->edit.colors.background;
+    if (settled && (bg.r != e->followed.r || bg.g != e->followed.g || bg.b != e->followed.b || bg.a != e->followed.a)) {
+        e->followed = bg;
+        rebuild_background(ui, &e->edit);
+    }
+    changed(ui);
+    return true;
+}
+
+bool theme_editor_call(Ui *ui, StringView name, StringView args) {
+    bool preview = sv_eq(name, SV("theme_preview")), saving = sv_eq(name, SV("theme_save")), deleting = sv_eq(name, SV("theme_delete"));
+    if (!preview && !saving && !deleting) return false;
+    bool settled = true;
+    if (preview) settled = sv_eq(sv_chop_token(&args), SV("1"));
+    String base = { 0 }, text = { 0 }, theme_name = { 0 };
+    if (window_field_read(&args, &base) && window_field_read(&args, &text) && follow(ui, string_sv(&base), string_sv(&text), settled)) {
+        if (saving && window_field_read(&args, &theme_name)) {
+            text_edit_set(&ui->theme_editor.name, string_sv(&theme_name));
+            save(ui);
+        } else if (deleting) {
+            delete_theme(ui);
+        }
+        // Saved or deleted: the editor is done and its window closes. (A file that could not be written
+        // leaves the window open: the status line says why.)
+        if (!preview && !ui->theme_editor.open) app_window_close(ui->app, SV("theme_editor"));
+    }
+    string_free(&base);
+    string_free(&text);
+    string_free(&theme_name);
+    return true;
 }

@@ -124,6 +124,7 @@ static const struct { UiDialog dialog; const char *window; } DIALOG_WINDOWS[] = 
     { UI_DIALOG_REPORT, "report" }, { UI_DIALOG_SETTINGS, "settings" }, { UI_DIALOG_NEW_GAME, "new_game" },
     { UI_DIALOG_GAME_INFO, "game_info" }, { UI_DIALOG_KOMI, "komi" }, { UI_DIALOG_CONSOLE, "console" },
     { UI_DIALOG_UPDATE, "update" }, { UI_DIALOG_SETUP, "setup" }, { UI_DIALOG_PROFILE, "profile" },
+    { UI_DIALOG_THEME_EDITOR, "theme_editor" }, { UI_DIALOG_LAYOUT_EDITOR, "layout_editor" },
 };
 static StringView dialog_window(UiDialog dialog) {
     for (isize i = 0; i < countof(DIALOG_WINDOWS); ++i) {
@@ -169,10 +170,19 @@ static void cmd_console(void *c) { open_dialog(UI(c), UI_DIALOG_CONSOLE); UI(c)-
 static bool console_shown(const void *c) { return dialog_shown((const Ui *)c, UI_DIALOG_CONSOLE); }
 static bool settings_shown(const void *c) { return dialog_shown((const Ui *)c, UI_DIALOG_SETTINGS); }
 static void cmd_new_game(void *c) { open_dialog(UI(c), UI_DIALOG_NEW_GAME); }
-static void cmd_theme_editor(void *c) { theme_editor_open(UI(c)); }
-static void cmd_layout_editor(void *c) { layout_editor_open(UI(c)); }
-static bool layout_editor_shown(const void *c) { return ((const Ui *)c)->dialog == UI_DIALOG_LAYOUT_EDITOR; }
-static bool theme_editor_shown(const void *c) { return ((const Ui *)c)->dialog == UI_DIALOG_THEME_EDITOR; }
+static void cmd_theme_editor(void *c) {
+    Ui *ui = UI(c);
+    if (app_window_open(ui->app, SV("theme_editor"))) app_window_close(ui->app, SV("theme_editor"));   // again closes it
+    else if (!ui_show_dialog_window(ui, UI_DIALOG_THEME_EDITOR)) theme_editor_open(ui);
+}
+static void cmd_layout_editor(void *c) {
+    Ui *ui = UI(c);
+    if (app_window_open(ui->app, SV("layout_editor"))) app_window_close(ui->app, SV("layout_editor"));   // again closes it
+    else if (ui_show_dialog_window(ui, UI_DIALOG_LAYOUT_EDITOR)) layout_editor_tell(ui);   // (which layout is in use)
+    else layout_editor_open(ui);
+}
+static bool layout_editor_shown(const void *c) { return dialog_shown((const Ui *)c, UI_DIALOG_LAYOUT_EDITOR); }
+static bool theme_editor_shown(const void *c) { return dialog_shown((const Ui *)c, UI_DIALOG_THEME_EDITOR); }
 static void cmd_deep_report(void *c) { open_dialog(UI(c), UI_DIALOG_REPORT); }
 static void cmd_profile(void *c) {
     open_dialog(UI(c), UI_DIALOG_PROFILE);
@@ -257,7 +267,13 @@ static void window_ui_state(void *c, const WindowKind *kind, String *out) {
     else if (sv_eq(sv(kind->name), SV("settings"))) custom_engines_state(UI(c), out);   // (its Custom engines tab)
 }
 static bool window_ui_call(void *c, StringView name, StringView args) {
-    return engine_setup_call(UI(c), name, args) || custom_engines_call(UI(c), name, args);
+    return engine_setup_call(UI(c), name, args) || custom_engines_call(UI(c), name, args) || theme_editor_call(UI(c), name, args) ||
+           layout_editor_call(UI(c), name, args);
+}
+// A pop-up's own window is gone: an unsaved theme goes with it, as Cancel does inside the app's window.
+static void window_ui_closed(void *c, const WindowKind *kind) {
+    if (sv_eq(sv(kind->name), SV("theme_editor")) && UI(c)->dialog != UI_DIALOG_THEME_EDITOR) theme_editor_cancel(UI(c));
+    if (sv_eq(sv(kind->name), SV("layout_editor")) && UI(c)->dialog != UI_DIALOG_LAYOUT_EDITOR) layout_editor_close(UI(c));
 }
 static void window_ui_apply(void *c, StringView state) {
     if (UI(c)->dialog == UI_DIALOG_SETUP) engine_setup_apply(UI(c), state);
@@ -266,7 +282,10 @@ static void window_ui_apply(void *c, StringView state) {
 // "tab N": the tabbed pop-up in this window goes to that tab, and the window comes to the front.
 static void window_ui_tell(void *c, StringView text) {
     i64 tab = 0;
-    if (sv_eq(sv_chop_token(&text), SV("tab")) && sv_parse_i64(sv_trim(text), &tab) && tab >= 0 && tab < 32) {
+    StringView word = sv_chop_token(&text);
+    if (sv_eq(word, SV("layout"))) {   // the layout changed in the app (Customize layout's own window)
+        layout_editor_told(UI(c), text);
+    } else if (sv_eq(word, SV("tab")) && sv_parse_i64(sv_trim(text), &tab) && tab >= 0 && tab < 32) {
         UI(c)->form_tab = (i32)tab;
         UI(c)->custom.loaded = false;
         SetWindowFocused();
@@ -444,7 +463,7 @@ bool ui_init(Ui *ui, App *app) {
     vec_foreach(EngineProfile, p, &app->engine_profiles) any_engine |= engine_profile_available(p);
     if (!any_engine && !sv_eq(app->options.engine, SV("none")) && !app->options.window.len) ui->dialog = UI_DIALOG_SETUP;
     if (app->options.window.len) ui->dialog = window_dialog(app->options.window);   // a pop-up's own window: that pop-up
-    app->window_ui = (WindowUi){ ui, window_ui_state, window_ui_call, window_ui_apply, window_ui_tell };
+    app->window_ui = (WindowUi){ ui, window_ui_state, window_ui_call, window_ui_apply, window_ui_tell, window_ui_closed };
     ui->console_follow = true;
     return true;
 }

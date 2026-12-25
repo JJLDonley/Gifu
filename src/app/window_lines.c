@@ -149,6 +149,8 @@ static const WindowKind KINDS[] = {
     { .name = "update", "update.title", "Updates", 600, 620, .updates = true },
     { .name = "setup", "setup.title", "Engine setup", 640, 780, .ui = true },
     { .name = "profile", "profile.title", "My profile", 980, 820, .profile = true },
+    { .name = "theme_editor", "theme_editor.title", "Theme editor", 1120, 780 },
+    { .name = "layout_editor", "layout_editor.title", "Customize layout", 1180, 760 },
 };
 
 const WindowKind *window_kind_find(StringView name) {

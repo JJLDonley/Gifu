@@ -64,6 +64,10 @@ typedef struct ThemeEditor {
     TextEdit name, hex;
     u32 version;            // bumped on every edit (board layer cache key)
     bool background_stale;  // background colour changed: rebuild the paper when the drag ends
+    // The editor as a window of its own (app/window_link.h): the window edits, the app follows and saves.
+    u32 sent;               // the window: the edit the app was last sent (version * 2 + settled)
+    f64 sent_time;
+    Color followed;         // the app: the background colour its paper was last built for
 } ThemeEditor;
 
 // "Customize layout" dialog state (layout_editor.c).
@@ -301,9 +305,13 @@ void ui_reload_themes(Ui *ui);   // built-in + user themes, again (after saving 
 void theme_editor_open(Ui *ui);
 void theme_editor_cancel(Ui *ui);
 void theme_editor_dialog(Ui *ui);
+bool theme_editor_call(Ui *ui, StringView name, StringView args);   // the app: what the editor's own window asks (theme_*)
 void layout_editor_open(Ui *ui);
 void layout_editor_close(Ui *ui);
 void layout_editor_dialog(Ui *ui);
+bool layout_editor_call(Ui *ui, StringView name, StringView args);   // the app: what the editor's own window asks (layout_*)
+void layout_editor_tell(Ui *ui);                                     // the app: its window reads the layout again
+void layout_editor_told(Ui *ui, StringView preset_field);            // the window: the layout changed in the app
 
 // ---- Shared helpers (widgets.c) ---------------------------------------------------------------
 
