@@ -274,7 +274,7 @@ static void test_parse_raw_nn(void) {
 static void test_rank_tally(void) {
     RankTally t = { 0 };
     CHECK_EQ(rank_tally_best(&t), -1);
-    // Moves a 3d (index 8) plays far more often than the other ranks would.
+    // Moves a 1d (index 8) plays far more often than the other ranks would.
     for (i32 m = 0; m < 40; ++m) {
         f32 p[RANK_COUNT];
         for (i32 r = 0; r < RANK_COUNT; ++r) p[r] = 0.30f / (1.0f + 0.5f * (f32)abs(r - 8));
@@ -282,7 +282,9 @@ static void test_rank_tally(void) {
     }
     CHECK_EQ(t.moves, 40);
     CHECK_EQ(rank_tally_best(&t), 8);
-    CHECK_SV(rank_label(8), SV("3d"));
+    CHECK_SV(rank_label(8), SV("1d"));
+    CHECK_SV(rank_label(RANK_COUNT - 1), SV("9d"));
+    CHECK_SV(rank_profile(RANK_COUNT - 1), SV("rank_9d"));
     CHECK_SV(rank_profile(0), SV("rank_20k"));
     f32 post[RANK_COUNT], sum = 0;
     rank_tally_posterior(&t, post);
@@ -298,13 +300,14 @@ static void test_rank_tally(void) {
 static void test_rank_sgf(void) {
     f32 p[RANK_COUNT], q[RANK_COUNT];
     for (i32 r = 0; r < RANK_COUNT; ++r) p[r] = 0.0001234f * (f32)(r + 1) * (f32)(r + 1);
-    char buffer[160];
+    char buffer[RANK_PROBS_TEXT];
     rank_probs_format(p, buffer, (isize)sizeof(buffer));
     CHECK(rank_probs_parse(sv(buffer), q));
     for (i32 r = 0; r < RANK_COUNT; ++r) CHECK_NEAR(q[r], p[r], p[r] * 0.01f);
     CHECK(!rank_probs_parse(SV("0.1,0.2"), q));                       // too few
-    CHECK(!rank_probs_parse(SV("1,1,1,1,1,1,1,1,1,1,1,1,1"), q));     // too many
-    CHECK(!rank_probs_parse(SV("x,1,1,1,1,1,1,1,1,1,1,1"), q));
+    CHECK(!rank_probs_parse(SV("1,1,1,1,1,1,1,1,1,1,1,1"), q));                 // twelve: an estimate of the earlier rank list
+    CHECK(!rank_probs_parse(SV("1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1"), q));     // too many
+    CHECK(!rank_probs_parse(SV("x,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1"), q));
 
     // Phases: 19x19 opening 1-50, middle 51-150, endgame 151+; scaled on 9x9.
     CHECK_EQ(rank_phase(1, 361), RANK_PHASE_OPENING);

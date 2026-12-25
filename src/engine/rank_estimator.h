@@ -8,7 +8,9 @@
 
 #include "engine/batch_analyzer.h"
 
-enum { RANK_COUNT = 12 };
+// The ranks asked: the human profiles the game review asks too (core/game_review.h), so a
+// reviewed game has its estimate from the review's own answers, without a second pass.
+enum { RANK_COUNT = 17 };
 StringView rank_label(i32 index);     // "20k" ... "9d"
 // An estimate for display: "3d KGS". KataGo's human profiles (rank_X) are KGS ranks
 // (KataGo's sgfmetadata.cpp: source KGS, 20 min + 5x30 s); other servers differ
@@ -29,10 +31,11 @@ i32 rank_tally_best(const RankTally *tally);   // -1 without moves
 void rank_tally_posterior(const RankTally *tally, f32 out[RANK_COUNT]);
 
 // ---- Per move, saved in the SGF ---------------------------------------------------------------
-// CGR[p20k,p15k,...,p9d]: the probability each rank's human network gave the
+// CGR[p20k,p17k,...,p9d]: the probability each rank's human network gave the
 // move played at that node.
 #define RANK_SGF_PROP "CGR"
-void rank_probs_format(const f32 p[RANK_COUNT], char *buffer, isize capacity);   // ~110 bytes
+enum { RANK_PROBS_TEXT = 256 };   // a buffer that holds any formatted move
+void rank_probs_format(const f32 p[RANK_COUNT], char *buffer, isize capacity);
 bool rank_probs_parse(StringView text, f32 out[RANK_COUNT]);
 
 // Game phases by move number, scaled to the board (19x19: 1-50, 51-150, 151-).

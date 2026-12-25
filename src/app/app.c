@@ -809,9 +809,7 @@ static void review_update(App *app) {
     } else {
         app->review_key_valid = false;   // read it now
         app->review_tree = NULL;
-        bool shown = app_review(app) != NULL;
-        // As with every game analysis: with the human network the ranks are estimated too (CGR[]).
-        if (app->main.profile && app->main.profile->human_model.len && !app->rank_job && !app->rank_batch) app_rank_start(app);
+        bool shown = app_review(app) != NULL;   // reading it puts the rank estimates on the moves too (review_ranks): no second pass
         // The review is part of the game: the game's file gets it now (a game without a file: its auto-save file).
         autosave_now(app);
         bool saved = app->autosaved_revision == app->tree->revision;
@@ -835,6 +833,28 @@ bool app_review_profiling(const App *app) {
     if (!app->review_job || review_job_stage(app->review_job) != REVIEW_STAGE_ANALYSE) return false;
     i32 searched = review_job_positions(app->review_job);
     return searched > app->review_job_moves || (searched == 0 && review_job_profiled(app->review_job) > 0);
+}
+
+// The rank estimate of a reviewed game (CGR[] on its moves) is read off the review's own analysis:
+// the human SL network was asked about every position there, with the profiles the estimate uses.
+// A move that has an estimate of this rank list keeps it.
+static void review_ranks(App *app, GameNode *const *turns, isize turn_count, u64 key) {
+    const char *profiles[RANK_COUNT];
+    for (i32 r = 0; r < RANK_COUNT; ++r) profiles[r] = rank_profile(r).data;   // from literals: NUL-ended
+    f32 *p = malloc(sizeof(f32) * (size_t)turn_count * RANK_COUNT);
+    bool *answered = malloc(sizeof(bool) * (size_t)turn_count);
+    if (!p || !answered) abort();
+    if (game_review_human_played(turns, turn_count, key, profiles, RANK_COUNT, p, answered)) {
+        for (isize t = 1; t < turn_count; ++t) {
+            f32 have[RANK_COUNT];
+            if (!answered[t] || rank_probs_parse(game_node_prop(turns[t], SV(RANK_SGF_PROP)), have)) continue;
+            char text[RANK_PROBS_TEXT];
+            rank_probs_format(p + t * RANK_COUNT, text, (isize)sizeof(text));
+            game_node_set_prop(app->tree, turns[t], SV(RANK_SGF_PROP), sv(text));
+        }
+    }
+    free(p);
+    free(answered);
 }
 
 const GameReview *app_review(App *app) {
@@ -865,6 +885,7 @@ const GameReview *app_review(App *app) {
                 if (app->review.turns[t].has_eval && game_node_update_eval(app->tree, turns[t], &app->review.turns[t].eval)) changed = true;
             }
             if (changed) app_follow_eval_source(app);
+            if (app->review.valid) review_ranks(app, turns, turn_count, key);
         }
     }
     free(line);

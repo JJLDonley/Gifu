@@ -550,6 +550,45 @@ bool game_review_raw(GameNode *const *turns, isize turn_count, u64 key, String *
     return ok;
 }
 
+bool game_review_human_played(GameNode *const *turns, isize turn_count, u64 key, const char *const *profiles, i32 count, f32 *p, bool *answered) {
+    JsonDoc doc = { 0 };
+    if (!stored_review(turns, turn_count, key, &doc, NULL)) return false;
+    JsonValue analysis = json_get(json_root(&doc), "analysis"), asked = json_get(analysis, "profiles");
+    i64 size = json_int(json_get(analysis, "size"), 0);
+    bool same = json_array_len(asked) == count;
+    JsonValue name = json_array_first(asked);
+    for (i32 k = 0; same && k < count; ++k, name = json_array_next(name)) same = sv_eq(json_string(name, SV("")), sv(profiles[k]));
+    json_free(&doc);
+    if (!same) return false;
+    String json = { 0 };
+    for (isize t = 0; t < turn_count; ++t) answered[t] = false;
+    for (isize t = 1; t < turn_count; ++t) {
+        Point played = turns[t]->move.point;
+        const SgfProperty *a = game_node_find_prop(turns[t - 1], SV(REVIEW_PROP_ANALYSIS));   // the position the move was played in
+        JsonDoc part = { 0 };
+        string_clear(&json);
+        if (point_is_pass(played) || !a || a->value_count < 2 || !unpack(a->values[1], &json) || !json_parse(string_sv(&json), &part, NULL)) continue;
+        // [profile][entry] = [point (row * size + column, rows from the top), probability]: the most likely moves, then the played one
+        i64 point = (i64)played.y * size + played.x;
+        JsonValue entries = json_array_first(json_root(&part));
+        i32 found = 0;
+        for (i32 k = 0; k < count && json_array_len(json_root(&part)) == count; ++k, entries = json_array_next(entries)) {
+            isize n = json_array_len(entries);
+            JsonValue e = json_array_first(entries);
+            for (isize i = 0; i < n; ++i, e = json_array_next(e)) {
+                if (json_int(json_array_at(e, 0), -1) != point) continue;
+                p[t * count + k] = (f32)CLAMP(json_number(json_array_at(e, 1), 0), 0.0, 1.0);
+                found++;
+                break;
+            }
+        }
+        answered[t] = found == count;
+        json_free(&part);
+    }
+    string_free(&json);
+    return true;
+}
+
 const ReviewMove *game_review_move(const GameReview *r, i32 move) {
     for (Stone color = STONE_BLACK; color <= STONE_WHITE; ++color) {
         vec_foreach(ReviewMove, m, &r->moves[color]) {

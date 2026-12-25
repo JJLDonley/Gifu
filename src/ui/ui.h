@@ -135,8 +135,6 @@ typedef struct Ui {
     i32 profile_tab;
     i32 deep_report_filter;   // All moves tab: bit 0 Black, bit 1 White, bit 2 losses >= 2 points
     // The Deep report's other half, the game review (review_report.c).
-    bool deep_report_hawk;    // the Hawk Eye half is shown (else the game review, when the game has one or GoRanks is installed)
-    i32 review_tab;
     i32 review_phase;         // Phases tab: ReviewPhase
     i32 review_side;          // Area chart tab: 0 Black, 1 White
     i32 review_sort[3];       // Problem moves (Black, White) and All moves: 0 = as listed, else +/-(column + 1), minus = downwards

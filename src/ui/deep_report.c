@@ -2,8 +2,8 @@
 // both players — summary, per-phase table, points lost per move, accuracy
 // trend, loss distribution and the biggest mistakes. Opened with Y or from the
 // sidebar Report; clicking a move or a graph jumps there.
-// With GoRanks installed the same popup also holds the game review (review_report.c):
-// the two share the window, each with its own tabs.
+// With GoRanks installed the game's review (review_report.c) fills the same tabs: a tab the
+// review has a page for shows that page, the others show this file's. One row of tabs.
 #include "ui/ui.h"
 #include "ui/report_parts.h"
 
@@ -827,8 +827,9 @@ static void rank_page(DeepReport *d) {
     App *app = ui->app;
     const ThemeColors *c = &ui->theme->colors;
     if (d->prob_moves == 0) {
+        // Analyze game makes it: read off the review's analysis, or scored along with a plain analysis.
         ui_label(ui, tr(ui, "report.rank_none", "No rank estimate for this game yet."), FONT_UI, 15, c->text_muted);
-        ui_command_button_ex(ui, SV("analysis.rank"), ui_command_icon(ui, SV("analysis.rank")), true, BUTTON_PRIMARY, 20);
+        ui_command_button_ex(ui, SV("analysis.game"), ui_command_icon(ui, SV("analysis.game")), true, BUTTON_PRIMARY, 20);
         return;
     }
     i32 ref = CLAMP(app->config.report_compare_rank, 0, RANK_COUNT - 1);
@@ -964,15 +965,28 @@ void report_butterfly_row(Ui *ui, const ButterflyRow *row, f32 row_px, f32 font,
 void report_legend_dot(Ui *ui, Color color, StringView text) { legend_dot(ui, color, text); }
 void report_block(Ui *ui, StringView title, StringView help) { block(ui, title, help); }
 
+// The tabs, in the order shown. With a review of the game a tab shows the review's page of the
+// same subject (REVIEW_PAGE); the others, and every tab of a game without a review, show this
+// file's page. Phases and Area chart are the review's alone.
+enum { TAB_OVERVIEW, TAB_PHASES, TAB_MISTAKES, TAB_CHARTS, TAB_DISTRIBUTION, TAB_AREA, TAB_STYLE, TAB_RANK, TAB_MOVES, TAB_COUNT };
+static const char *const TAB_KEYS[TAB_COUNT] = { "report.tab_overview", "review.tab_phases", "report.tab_mistakes", "review.tab_charts", "report.tab_distribution",
+                                                 "review.tab_area",     "report.tab_style",  "report.tab_rank",     "report.tab_moves" };
+static const char *const TAB_FALLBACK[TAB_COUNT] = { "Overview", "Phases", "Mistakes", "Charts", "Distribution", "Area chart", "Style", "Rank", "All moves" };
+static const i32 REVIEW_PAGE[TAB_COUNT] = { REVIEW_TAB_TIMELINE, REVIEW_TAB_PHASES, REVIEW_TAB_PROBLEMS, REVIEW_TAB_CHARTS, -1, REVIEW_TAB_AREA, -1, -1, REVIEW_TAB_MOVES };
+
+static bool review_only(i32 tab) { return tab == TAB_PHASES || tab == TAB_AREA; }
+
 static void body(Ui *ui, void *user) {
     DeepReport *d = user;
     g_editing = ui->deep_report_editing;
     const ThemeColors *c = &ui->theme->colors;
-    // The game review (GoRanks) shares the window: shown first when the game has one. Without
-    // GoRanks and without a review the window is the Hawk Eye report alone, as before.
     const GameReview *review = g_profile_mode ? NULL : app_review(ui->app);
     bool review_offered = review != NULL || ui->app->review_installed;
-    bool in_review = review_offered && !ui->deep_report_hawk;
+    i32 tab = CLAMP(ui->deep_report_tab, 0, TAB_COUNT - 1);
+    if (review_only(tab) && !review_offered) tab = TAB_OVERVIEW;   // Gifu without GoRanks has no such tab
+    bool from_review = review && REVIEW_PAGE[tab] >= 0;
+    // The pages with settings of their own (match rule, filters, Distribution limits).
+    bool has_settings = !from_review && (tab == TAB_OVERVIEW || tab == TAB_MISTAKES || tab == TAB_MOVES || tab == TAB_DISTRIBUTION);
     // Progress / actions.
     CLAY({ .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) }, .childGap = ui_u16(ui, 8),
                        .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
@@ -986,7 +1000,7 @@ static void body(Ui *ui, void *user) {
             } else if (app_game_analysis_running(ui->app)) {
                 CLAY_TEXT(ui_fmt(ui, SV_FMT " %td / %td", SV_ARG(tr(ui, "label.analyzing", "Analyzing")), done, total),
                           ui_text_style(ui, FONT_UI, 13, c->text_muted));
-            } else if (in_review && review) {   // what the review was made with
+            } else if (review) {   // what the review was made with
                 ui_label_fit(ui, review_report_summary(ui, review), FONT_UI, 13, c->text_muted, false);
             } else if (app_rank_progress(ui->app, &rank_done, &rank_total)) {   // results fill in live
                 CLAY_TEXT(ui_fmt(ui, SV_FMT " %d / %d", SV_ARG(tr(ui, "report.rank_running", "Estimating ranks")), rank_done, rank_total),
@@ -1007,53 +1021,37 @@ static void body(Ui *ui, void *user) {
                 }
             }
         }
-        ui_command_button_ex(ui, SV("analysis.rank"), ui_command_icon(ui, SV("analysis.rank")), true, BUTTON_NORMAL, 10);
+        // Analyze game makes everything here, the rank estimate too: it has no button of its own.
         ui_command_button_ex(ui, SV("analysis.game"), ui_command_icon(ui, SV("analysis.game")), true, BUTTON_NORMAL, 11);
-        // Edit: the report's settings (match rule, custom range, filters, Distribution
-        // limits) as inputs on every tab; Done shows them as text again.
+        // Edit: the page's settings as inputs; Done shows them as text again.
         StringView edit_label = ui->deep_report_editing ? arena_format(&ui->frame, "@check " SV_FMT, SV_ARG(tr(ui, "report.done", "Done")))
                                                         : arena_format(&ui->frame, "@pen " SV_FMT, SV_ARG(tr(ui, "report.edit", "Edit")));
-        // (the report's settings: the review has none)
-        if (!in_review && ui_button(ui, CLAY_ID("DeepEdit"), edit_label, BUTTON_NORMAL, ui->deep_report_editing, true)) ui->deep_report_editing = !ui->deep_report_editing;
-        ui_help_button(ui, in_review ? SV("review") : SV("deep_report"));
+        if (has_settings && ui_button(ui, CLAY_ID("DeepEdit"), edit_label, BUTTON_NORMAL, ui->deep_report_editing, true)) ui->deep_report_editing = !ui->deep_report_editing;
+        ui_help_button(ui, from_review || (review_only(tab) && review_offered) ? SV("review") : SV("deep_report"));
     }
-    if (in_review && review) review_report_cards(ui, review);
+    // The grades stay over every tab.
+    if (review) review_report_cards(ui, review);
     // Tabs: one kind of data per page.
-    enum { TAB_OVERVIEW, TAB_RANK, TAB_GRAPHS, TAB_DISTRIBUTION, TAB_STYLE, TAB_MISTAKES, TAB_MOVES, TAB_COUNT };
-    static const char *const TAB_KEYS[TAB_COUNT] = { "report.tab_overview", "report.tab_rank", "report.tab_graphs", "report.tab_distribution",
-                                                     "report.tab_style", "report.tab_mistakes", "report.tab_moves" };
-    static const char *const TAB_FALLBACK[TAB_COUNT] = { "Overview", "Rank", "Graphs", "Distribution", "Style", "Mistakes", "All moves" };
-    i32 tab = CLAMP(ui->deep_report_tab, 0, TAB_COUNT - 1);
-    i32 review_tab = CLAMP(ui->review_tab, 0, REVIEW_TAB_COUNT - 1);
     CLAY({ .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) }, .childGap = ui_u16(ui, 4),
                        .padding = { 0, 0, 0, ui_u16(ui, 6) }, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } },
            .border = { .color = color_to_clay(c->border), .width = { .bottom = 1 } } }) {
-        if (review_offered) {   // which half: the game review or the Hawk Eye report; then that half's tabs
-            if (ui_button(ui, CLAY_IDI("DeepHalf", 0), tr(ui, "review.half_review", "Game review"), BUTTON_NORMAL, in_review, true)) ui->deep_report_hawk = false;
-            if (ui_button(ui, CLAY_IDI("DeepHalf", 1), tr(ui, "review.half_report", "Report"), BUTTON_NORMAL, !in_review, true)) ui->deep_report_hawk = true;
-            CLAY({ .layout = { .sizing = { CLAY_SIZING_FIXED(ui_px(ui, 1)), CLAY_SIZING_FIXED(ui_px(ui, 20)) } },
-                   .backgroundColor = color_to_clay(c->border) }) {}
-        }
-        for (i32 t = 0; in_review && t < REVIEW_TAB_COUNT; ++t) {
-            if (ui_button(ui, CLAY_IDI("ReviewTab", (u32)t), review_report_tab_name(ui, t), BUTTON_GHOST, t == review_tab, true)) ui->review_tab = t;
-        }
-        for (i32 t = 0; !in_review && t < TAB_COUNT; ++t) {
-            if (ui_button(ui, CLAY_IDI("DeepTab", (u32)t), tr(ui, TAB_KEYS[t], TAB_FALLBACK[t]), BUTTON_GHOST, t == tab, true)) {
-                ui->deep_report_tab = t;
-            }
+        for (i32 t = 0; t < TAB_COUNT; ++t) {
+            if (review_only(t) && !review_offered) continue;
+            if (ui_button(ui, CLAY_IDI("DeepTab", (u32)t), tr(ui, TAB_KEYS[t], TAB_FALLBACK[t]), BUTTON_GHOST, t == tab, true)) ui->deep_report_tab = t;
         }
     }
     // Fixed-height page so switching tabs never resizes the dialog; long pages scroll inside.
+    // The cards are part of that height: the window keeps its size with and without a review.
     f32 page_h = fminf(ui_px(ui, 560), (f32)GetScreenHeight() * 0.64f);
+    if (review) page_h -= review_report_cards_height(ui);
     d->page_h = page_h;
-    if (in_review) {   // the review's cards are part of that height: the window keeps its size
-        f32 review_h = review ? page_h - review_report_cards_height(ui) : page_h;
+    if (from_review || review_only(tab)) {
         CLAY({ .id = CLAY_ID("ReviewPage"),
-               .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(review_h) }, .layoutDirection = CLAY_TOP_TO_BOTTOM,
+               .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(page_h) }, .layoutDirection = CLAY_TOP_TO_BOTTOM,
                            .childGap = ui_u16(ui, 8) },
                .clip = { .vertical = true, .childOffset = Clay_GetScrollOffset() } }) {
-            if (review) review_report_page(ui, review, review_tab, review_h);
-            else review_report_empty(ui);
+            if (review) review_report_page(ui, review, REVIEW_PAGE[tab], page_h);
+            else review_report_empty(ui);   // how to make one
         }
         return;
     }
@@ -1070,7 +1068,7 @@ static void body(Ui *ui, void *user) {
                 style_page(d, &style.player[STONE_BLACK], &style.player[STONE_WHITE]);
             } break;
             case TAB_MOVES: moves_page(d); break;
-            case TAB_GRAPHS:
+            case TAB_CHARTS:
                 block(ui, tr(ui, "report.points_per_move", "POINTS LOST PER MOVE"), SV("loss_graph"));
                 CLAY({ .layout = { .childGap = ui_u16(ui, 12) } }) {
                     legend_dot(ui, c->text_muted, tr(ui, "report.legend_small", "< 2 points"));
@@ -1093,7 +1091,7 @@ static void body(Ui *ui, void *user) {
                 }
             {
                 // Ten rows (two tables of five) share what is left after the titles.
-                f32 row_px = (page_h - ui_px(ui, 120)) / (f32)(2 * LOSS_BUCKETS);
+                f32 row_px = fmaxf((page_h - ui_px(ui, 120)) / (f32)(2 * LOSS_BUCKETS), ui_px(ui, 24));
                 block(ui, tr(ui, "report.distribution", "POINTS LOST PER MOVE"), SV(""));
                 distribution(d, false, row_px);
                 block(ui, tr(ui, "report.distribution_wr", "WIN RATE LOST PER MOVE"), SV(""));

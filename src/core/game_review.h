@@ -145,6 +145,12 @@ NODISCARD bool game_review_read(GameNode *const *turns, isize turn_count, u64 ke
 // The line's analysis as the tool reads it (raw.jsonl.gz: it grades again without a new analysis) and
 // the visits it was made with. False unless every position of the line has its analysis.
 NODISCARD bool game_review_raw(GameNode *const *turns, isize turn_count, u64 key, String *raw_gz, i32 *visits);
+// What the human SL network said about the moves played, from the line's stored analysis: for the move
+// of turns[t] (t from 1), p[t * count + k] is the probability human profile k gave it, and answered[t]
+// says all `count` are there (a pass has none). `p` holds turn_count * count numbers, `answered`
+// turn_count. False: the line has no stored review, or its analysis asked other profiles than
+// `profiles` ("rank_20k", ...) in this order.
+NODISCARD bool game_review_human_played(GameNode *const *turns, isize turn_count, u64 key, const char *const *profiles, i32 count, f32 *p, bool *answered);
 void game_review_clear(GameTree *tree);   // removes the four properties from every node
 
 // The analysed move with this number, or NULL.

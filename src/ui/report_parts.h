@@ -1,6 +1,6 @@
-// report_parts.h - what the Deep report's two halves share: the pieces of deep_report.c
-// (Hawk Eye pages) that review_report.c (the game review's pages) draws with too, and the
-// review pages' entry points.
+// report_parts.h - what the Deep report's two files share: the pieces of deep_report.c
+// (the window, its tabs, the pages made from the plain analysis) that review_report.c (the
+// game review's pages) draws with too, and the review pages' entry points.
 #pragma once
 
 #include "ui/ui.h"
@@ -31,13 +31,12 @@ void report_block(Ui *ui, StringView title, StringView help);   // a section tit
 
 // ---- review_report.c: the game review (core/game_review.h) -------------------------------------
 enum { REVIEW_TAB_TIMELINE, REVIEW_TAB_PHASES, REVIEW_TAB_PROBLEMS, REVIEW_TAB_CHARTS, REVIEW_TAB_AREA, REVIEW_TAB_MOVES, REVIEW_TAB_COUNT };
-StringView review_report_tab_name(Ui *ui, i32 tab);
 // What the review was made with: komi, visits, KataGo's network, the grader.
 StringView review_report_summary(Ui *ui, const GameReview *review);
 // The two players' cards: the grader's rank for the game and each phase, then the main measures.
 void review_report_cards(Ui *ui, const GameReview *review);
 f32 review_report_cards_height(const Ui *ui);   // pixels the cards take
-// One tab's page, page_h pixels tall.
+// One page (REVIEW_TAB_...), page_h pixels tall. The window names the tabs (deep_report.c).
 void review_report_page(Ui *ui, const GameReview *review, i32 tab, f32 page_h);
 // The page shown while there is no review of the game: how to make one.
 void review_report_empty(Ui *ui);

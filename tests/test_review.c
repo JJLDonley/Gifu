@@ -339,6 +339,18 @@ static void test_review_game_file(void) {
     CHECK(e->top[0].x == 15 && e->top[0].y == 3 && e->top[1].x == 3 && e->top[1].y == 15 && point_is_pass(e->top[2]));   // by "order"
     GameReview other;
     CHECK(!game_review_read(turns, turn_count, key + 1, &other, &error));   // the review of another line
+    // what the human SL network said about the moves played (the rank estimate is read off this): move 1
+    // (Q16 = point 72) has both profiles' answers, move 2 (D16 = point 60) one only, the others none
+    const char *const asked[2] = { "rank_1d", "rank_9d" }, *const others[2] = { "rank_1d", "rank_8d" };
+    f32 p[7 * 2] = { 0 };
+    bool answered[7];
+    CHECK(game_review_human_played(turns, turn_count, key, asked, 2, p, answered));
+    CHECK(answered[1] && !answered[0] && !answered[2] && !answered[3] && !answered[6]);
+    CHECK_NEAR(p[1 * 2 + 0], 0.5f, 1e-6f);
+    CHECK_NEAR(p[1 * 2 + 1], 0.75f, 1e-6f);
+    CHECK(!game_review_human_played(turns, turn_count, key, others, 2, p, answered));      // not the profiles asked for
+    CHECK(!game_review_human_played(turns, turn_count, key, asked, 1, p, answered));       // nor their number
+    CHECK(!game_review_human_played(turns, turn_count, key + 1, asked, 2, p, answered));   // the review of another line
     game_review_free(&r);
 
     // the game's file holds all of it, and nothing of the folder the tool worked in

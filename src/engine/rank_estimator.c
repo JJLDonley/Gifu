@@ -9,14 +9,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char *const LABELS[RANK_COUNT] = { "20k", "15k", "10k", "7k", "5k", "3k", "1k", "1d", "3d", "5d", "7d", "9d" };
-static const char *const PROFILES[RANK_COUNT] = { "rank_20k", "rank_15k", "rank_10k", "rank_7k", "rank_5k", "rank_3k",
-                                                  "rank_1k",  "rank_1d",  "rank_3d",  "rank_5d", "rank_7d", "rank_9d" };
+static const char *const LABELS[RANK_COUNT] = { "20k", "17k", "14k", "11k", "8k", "5k", "3k", "1k", "1d", "2d", "3d", "4d", "5d", "6d", "7d", "8d", "9d" };
+static const char *const PROFILES[RANK_COUNT] = { "rank_20k", "rank_17k", "rank_14k", "rank_11k", "rank_8k", "rank_5k", "rank_3k", "rank_1k", "rank_1d",
+                                                  "rank_2d",  "rank_3d",  "rank_4d",  "rank_5d",  "rank_6d", "rank_7d", "rank_8d", "rank_9d" };
 
 StringView rank_label(i32 i) { return i >= 0 && i < RANK_COUNT ? sv(LABELS[i]) : SV("?"); }
 StringView rank_estimate_label(i32 i) {
-    static const char *const KGS[RANK_COUNT] = { "20k KGS", "15k KGS", "10k KGS", "7k KGS", "5k KGS", "3k KGS",
-                                                 "1k KGS",  "1d KGS",  "3d KGS",  "5d KGS", "7d KGS", "9d KGS" };
+    static const char *const KGS[RANK_COUNT] = { "20k KGS", "17k KGS", "14k KGS", "11k KGS", "8k KGS", "5k KGS", "3k KGS", "1k KGS", "1d KGS",
+                                                 "2d KGS",  "3d KGS",  "4d KGS",  "5d KGS",  "6d KGS", "7d KGS", "8d KGS", "9d KGS" };
     return i >= 0 && i < RANK_COUNT ? sv(KGS[i]) : SV("?");
 }
 StringView rank_profile(i32 i) { return i >= 0 && i < RANK_COUNT ? sv(PROFILES[i]) : SV(""); }
@@ -198,7 +198,7 @@ i32 rank_progress_store(const RankProgress *p, GameTree *tree, const GameNode *e
     i32 n = position_spec_move_nodes(end, nodes, MAX_MOVES), stored = 0;
     for (i32 i = 0; i < n && i < p->move_count; ++i) {
         if (!p->move_scored[i]) continue;
-        char buffer[160];
+        char buffer[RANK_PROBS_TEXT];
         rank_probs_format(p->move_p[i], buffer, (isize)sizeof(buffer));
         game_node_set_prop(tree, (GameNode *)nodes[i], SV(RANK_SGF_PROP), sv(buffer));
         stored++;
@@ -225,7 +225,7 @@ struct RankBatch {
     String prefix;              // "<id_prefix>.r"
     i32 *turns;                 // scoreable move indices (turn t = position before moves[t])
     i32 turn_count;
-    u16 *received;              // per move: bit r = rank r answered
+    u32 *received;              // per move: bit r = rank r answered
     i32 answers, scored;        // (turn, rank) answers; fully scored moves
     RankProgress progress;
 };
@@ -246,7 +246,7 @@ RankBatch *rank_batch_create(const PositionSpec *game, StringView id_prefix) {
     b->prefix = string_format(SV_FMT ".r", SV_ARG(id_prefix));
     usize n = (usize)MAX(game->move_count, 1);
     b->turns = malloc(sizeof(i32) * n);
-    b->received = calloc(n, sizeof(u16));
+    b->received = calloc(n, sizeof(u32));
     b->progress.move_count = game->move_count;
     b->progress.move_p = calloc(n, sizeof(*b->progress.move_p));
     b->progress.move_scored = calloc(n, sizeof(bool));
@@ -313,7 +313,7 @@ bool rank_batch_apply(RankBatch *b, const TurnResult *res) {
         batch_fail(b, SV("the analysis engine returned no human policy (is -human-model loaded?)"));
         return true;
     }
-    u16 bit = (u16)(1u << r);
+    u32 bit = 1u << r;
     if (b->received[i] & bit) return true;
     b->received[i] |= bit;
     Point pt = b->game->moves[i].point;

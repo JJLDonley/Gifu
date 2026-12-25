@@ -1,8 +1,8 @@
-// The game review's half of the Deep report (the other half: deep_report.c). What GoRanks'
-// game pages show, drawn with Gifu's themes: two player cards (the grader's rank for the
-// game and each phase, the main measures), then one tab a kind of data: Timeline, Phases,
-// Problem moves, Charts, Area chart, All moves. The data is core/game_review.h's; nothing
-// is graded here.
+// The game review's pages of the Deep report (the window and its tabs: deep_report.c). What
+// GoRanks' game pages show, drawn with Gifu's themes: two player cards (the grader's rank for
+// the game and each phase, the main measures) and one page a kind of data: the timeline (the
+// Overview tab), Phases, problem moves (the Mistakes tab), Charts, Area chart, All moves. The
+// data is core/game_review.h's; nothing is graded here.
 //
 // The move under review is the one played from the position on the board: a click on a
 // move goes to the position before it, where the board shows KataGo's best move, the
@@ -55,6 +55,10 @@ static StringView loss_text(Ui *ui, f64 loss) {
     if (isnan(loss)) return SV("–");
     if (loss < 0) return arena_format(&ui->frame, "%.2f (" SV_FMT ")", review_fixed(loss, 2), SV_ARG(tr(ui, "review.gain", "gain")));
     return arena_format(&ui->frame, "%.2f", review_fixed(loss, 2));
+}
+
+static StringView win_rate_text(Ui *ui, f64 lost) {   // win rate lost, 0..1, as a percentage; a mistake is its points and its win rate
+    return isnan(lost) ? SV("–") : arena_format(&ui->frame, "%.1f%%", review_fixed(lost * 100.0, 1));
 }
 
 static StringView share_text(Ui *ui, f64 share) {   // 0..1 as a percentage
@@ -208,13 +212,6 @@ StringView review_report_summary(Ui *ui, const GameReview *r) {
                         SV_ARG(komi), r->visits, SV_ARG(tr(ui, "review.visits", "visits a move")), SV_ARG(network));
 }
 
-StringView review_report_tab_name(Ui *ui, i32 tab) {
-    static const char *const KEYS[REVIEW_TAB_COUNT] = { "review.tab_timeline", "review.tab_phases", "review.tab_problems",
-                                                        "review.tab_charts", "review.tab_area", "report.tab_moves" };
-    static const char *const FALLBACK[REVIEW_TAB_COUNT] = { "Timeline", "Phases", "Problem moves", "Charts", "Area chart", "All moves" };
-    return tr(ui, KEYS[tab], FALLBACK[tab]);
-}
-
 StringView ui_review_progress_text(Ui *ui) {
     ReviewStage stage = REVIEW_STAGE_NONE;
     f64 seconds = 0;
@@ -241,7 +238,7 @@ void review_report_empty(Ui *ui) {
         StringView text = tr(ui, "review.none_text",
                              "Analyze game makes it: KataGo's b18 network and the human SL network search every position (Game analysis visits a move, "
                              "Settings), then the grader gives each player a rank for the game, the opening, the middle game and the endgame. One analysis "
-                             "fills this review and the report. It reads even 19x19 games; other games are analysed without it.");
+                             "fills every tab. It reads even 19x19 games; other games are analysed without it.");
         ui_label(ui, ui_wrap_text(ui, text, FONT_UI, 13, ui->modal_width - ui_px(ui, 60)), FONT_UI, 13, c->text_muted);
     }
 }
@@ -515,7 +512,7 @@ static void phases_page(ReviewPage *p) {
 
 // ---- Tables: Problem moves, All moves ----------------------------------------------------------------
 
-enum { COL_MOVE, COL_PLAYER, COL_PLAYED, COL_BEST, COL_LOSS, COL_DIFFICULTY, COL_TOUGH, COL_ENGINE };
+enum { COL_MOVE, COL_PLAYER, COL_PLAYED, COL_BEST, COL_LOSS, COL_DIFFICULTY, COL_TOUGH, COL_ENGINE, COL_WIN_RATE };
 
 static i32 g_sort_column, g_sort_size;
 static bool g_sort_down;
@@ -526,6 +523,7 @@ static f32 sort_number(const ReviewMove *m, i32 column) {
         case COL_MOVE: return (f32)m->move;
         case COL_PLAYER: return (f32)m->color;
         case COL_LOSS: return m->loss;
+        case COL_WIN_RATE: return m->wr_loss;
         case COL_DIFFICULTY: return m->difficulty;
         case COL_TOUGH: return review_move_tough(m) ? 1.0f : 0.0f;
         case COL_ENGINE: return m->engine_like;
@@ -623,11 +621,12 @@ static void problem_column(ReviewPage *p, Stone color) {
             CLAY({ .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) }, .childGap = ui_u16(ui, 8),
                                .padding = { ui_u16(ui, 6), ui_u16(ui, 6), 0, ui_u16(ui, 4) } },
                    .border = { .color = color_to_clay(c->border), .width = { .bottom = 1 } } }) {
-                sort_head(ui, tr(ui, "label.move", "Move"), table, COL_MOVE, 56, false);
-                sort_head(ui, tr(ui, "report.played", "Played"), table, COL_PLAYED, 62, false);
-                sort_head(ui, tr(ui, "report.best", "Best"), table, COL_BEST, 62, false);
+                sort_head(ui, tr(ui, "label.move", "Move"), table, COL_MOVE, 52, false);
+                sort_head(ui, tr(ui, "report.played", "Played"), table, COL_PLAYED, 54, false);
+                sort_head(ui, tr(ui, "report.best", "Best"), table, COL_BEST, 54, false);
                 sort_head(ui, tr(ui, "review.loss", "Loss"), table, COL_LOSS, 0, true);
-                sort_head(ui, tr(ui, "review.difficulty_short", "Difficulty"), table, COL_DIFFICULTY, 96, true);
+                sort_head(ui, tr(ui, "report.win_loss", "Win rate lost"), table, COL_WIN_RATE, 94, true);
+                sort_head(ui, tr(ui, "review.difficulty_short", "Difficulty"), table, COL_DIFFICULTY, 84, true);
             }
         }
         for (i32 i = 0; i < count; ++i) {
@@ -640,12 +639,13 @@ static void problem_column(ReviewPage *p, Stone color) {
                    .backgroundColor = color_to_clay(current ? color_with_alpha(c->accent, 0.14f) : over ? c->hover : (Color){ 0 }),
                    .cornerRadius = CLAY_CORNER_RADIUS(ui_px(ui, 3)) }) {
                 table_cell(ui, m->repeat_count > 0 ? arena_format(&ui->frame, "%d ×%d", m->move, m->repeat_count + 1) : arena_format(&ui->frame, "%d", m->move),
-                           FONT_MONO, c->text, 56, false);
-                table_cell(ui, point_text(ui, m->played, p->review->size), FONT_MONO, c->candidate_bad, 62, false);
-                table_cell(ui, point_text(ui, m->best, p->review->size), FONT_MONO, c->candidate_good, 62, false);
+                           FONT_MONO, c->text, 52, false);
+                table_cell(ui, point_text(ui, m->played, p->review->size), FONT_MONO, c->candidate_bad, 54, false);
+                table_cell(ui, point_text(ui, m->best, p->review->size), FONT_MONO, c->candidate_good, 54, false);
                 table_cell(ui, loss_text(ui, m->loss), FONT_MONO, loss_color(c, m->loss), 0, true);
+                table_cell(ui, win_rate_text(ui, m->wr_loss), FONT_MONO, c->text, 94, true);
                 table_cell(ui, review_move_tough(m) ? arena_format(&ui->frame, SV_FMT " ●", SV_ARG(share_text(ui, m->difficulty))) : share_text(ui, m->difficulty),
-                           FONT_MONO, review_move_tough(m) ? tough_color(c) : c->text, 96, true);
+                           FONT_MONO, review_move_tough(m) ? tough_color(c) : c->text, 84, true);
             }
             if (over) p->hover = m->move;
             if (over && ui->mouse_pressed) review_goto(p, m->move);
@@ -686,10 +686,11 @@ static void moves_page(ReviewPage *p) {
             sort_head(ui, tr(ui, "review.player", "Player"), TABLE, COL_PLAYER, 0, false);
             sort_head(ui, tr(ui, "report.played", "Played"), TABLE, COL_PLAYED, 70, false);
             sort_head(ui, tr(ui, "report.best", "Best"), TABLE, COL_BEST, 70, false);
-            sort_head(ui, tr(ui, "review.point_loss", "Point loss"), TABLE, COL_LOSS, 110, true);
-            sort_head(ui, tr(ui, "review.difficulty", "Difficulty (9d)"), TABLE, COL_DIFFICULTY, 120, true);
-            sort_head(ui, tr(ui, "review.tough_spot", "Tough Spot"), TABLE, COL_TOUGH, 96, true);
-            sort_head(ui, tr(ui, "review.engine_likeness", "Engine likeness"), TABLE, COL_ENGINE, 130, true);
+            sort_head(ui, tr(ui, "review.point_loss", "Point loss"), TABLE, COL_LOSS, 92, true);
+            sort_head(ui, tr(ui, "report.win_loss", "Win rate lost"), TABLE, COL_WIN_RATE, 104, true);
+            sort_head(ui, tr(ui, "review.difficulty", "Difficulty (9d)"), TABLE, COL_DIFFICULTY, 112, true);
+            sort_head(ui, tr(ui, "review.tough_spot", "Tough Spot"), TABLE, COL_TOUGH, 90, true);
+            sort_head(ui, tr(ui, "review.engine_likeness", "Engine likeness"), TABLE, COL_ENGINE, 122, true);
         }
         Clay_ElementId list_id = CLAY_ID("ReviewMoves");
         CLAY({ .id = list_id,
@@ -711,10 +712,11 @@ static void moves_page(ReviewPage *p) {
                     }
                     table_cell(ui, point_text(ui, m->played, r->size), FONT_MONO, point_eq(m->played, m->best) ? c->candidate_good : c->text, 70, false);
                     table_cell(ui, point_text(ui, m->best, r->size), FONT_MONO, c->text_muted, 70, false);
-                    table_cell(ui, loss_text(ui, m->loss), FONT_MONO, loss_color(c, m->loss), 110, true);
-                    table_cell(ui, share_text(ui, m->difficulty), FONT_MONO, c->text, 120, true);
-                    table_cell(ui, review_move_tough(m) ? SV("●") : SV(""), FONT_MONO, tough_color(c), 96, true);
-                    table_cell(ui, share_text(ui, m->engine_like), FONT_MONO, !isnan(m->engine_like) && m->engine_like > 0.5f ? tough_color(c) : c->text, 130, true);
+                    table_cell(ui, loss_text(ui, m->loss), FONT_MONO, loss_color(c, m->loss), 92, true);
+                    table_cell(ui, win_rate_text(ui, m->wr_loss), FONT_MONO, c->text, 104, true);
+                    table_cell(ui, share_text(ui, m->difficulty), FONT_MONO, c->text, 112, true);
+                    table_cell(ui, review_move_tough(m) ? SV("●") : SV(""), FONT_MONO, tough_color(c), 90, true);
+                    table_cell(ui, share_text(ui, m->engine_like), FONT_MONO, !isnan(m->engine_like) && m->engine_like > 0.5f ? tough_color(c) : c->text, 122, true);
                 }
                 if (over && ui->mouse_pressed) review_goto(p, m->move);
             }
