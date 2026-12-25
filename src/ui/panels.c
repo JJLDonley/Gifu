@@ -408,7 +408,6 @@ static void panel_report(Ui *ui) {
                     CLAY_TEXT(ui_fmt(ui, "%d / %d", report->analysed_nodes, (i32)count), ui_text_style(ui, FONT_UI, 12, c->text_muted));
                 }
             }
-            ui_command_button_ex(ui, SV("analysis.rank"), ui_command_icon(ui, SV("analysis.rank")), false, BUTTON_NORMAL, 0);
             ui_command_button(ui, SV("analysis.game"), ui_command_icon(ui, SV("analysis.game")), BUTTON_NORMAL, 0);
             ui_command_button_ex(ui, SV("analysis.report"), ui_command_icon(ui, SV("analysis.report")), false, BUTTON_NORMAL, 2);
             ui_help_button(ui, SV("report"));

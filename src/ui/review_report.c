@@ -184,6 +184,8 @@ static void player_card(Ui *ui, const GameReview *r, Stone color) {
         CLAY({ .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) }, .childGap = ui_u16(ui, 6) } }) {
             f64 acc = row->value[REVIEW_ACCURACY], match = row->value[REVIEW_MATCH], loss = row->value[REVIEW_MEAN_LOSS], found = row->value[REVIEW_HARD_FOUND];
             bool has = row->valid;
+            f64 best = row->value[REVIEW_TOP1];   // first: how often the move was KataGo's first choice
+            card_cell(ui, has && !isnan(best) ? arena_format(&ui->frame, "%.0f%%", review_round(best * 100.0, 0)) : SV("–"), SV(""), tr(ui, "review.m_top1", "Best move %"), 14);
             card_cell(ui, has && !isnan(acc) ? arena_format(&ui->frame, "%.1f", review_fixed(acc, 1)) : SV("–"), SV(""), tr(ui, "review.accuracy", "Accuracy"), 14);
             card_cell(ui, has && !isnan(match) ? arena_format(&ui->frame, "%.1f%%", review_fixed(match, 1)) : SV("–"), SV(""), tr(ui, "review.match", "Match %"), 14);
             card_cell(ui, has && !isnan(loss) ? arena_format(&ui->frame, "%.2f", review_fixed(loss, 2)) : SV("–"), SV(""), tr(ui, "review.mean_loss", "Avg point loss"), 14);

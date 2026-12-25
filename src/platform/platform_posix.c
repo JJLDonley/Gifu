@@ -362,7 +362,7 @@ static void children_remove(pid_t pid) {
 static void on_termination(int sig) {
     for (i32 i = 0; i < CHILD_SLOTS; ++i) {
         pid_t pid = __atomic_load_n(&g_children[i], __ATOMIC_SEQ_CST);
-        if (pid > 0) kill(pid, SIGTERM);
+        if (pid > 0) kill(-pid, SIGTERM);   // its whole group: what it started too
     }
     raise(sig);   // SA_RESETHAND restored the default action; it runs when this handler returns
 }
@@ -409,7 +409,11 @@ Process *process_spawn(const ProcessSpec *original, String *error) {
     }
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
-    short flags = 0;
+    // A group of its own, so that stopping it stops what it started too: the game review's tool
+    // runs KataGo under a program of its own, and KataGo's analysis engine works on through its
+    // queued positions (holding the GPU) when only its parent is gone.
+    short flags = POSIX_SPAWN_SETPGROUP;
+    posix_spawnattr_setpgroup(&attr, 0);
     spawn_close_others(&actions, &flags);
     posix_spawnattr_setflags(&attr, flags);
 
@@ -475,7 +479,7 @@ void process_close_stdin(Process *proc) {
 }
 
 void process_kill(Process *proc) {
-    if (!proc->exited) kill(proc->pid, SIGKILL);
+    if (!proc->exited) kill(-proc->pid, SIGKILL);   // the process and everything it started (its group)
 }
 
 bool process_wait(Process *proc, i32 timeout_ms, i32 *exit_code) {

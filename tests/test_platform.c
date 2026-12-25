@@ -46,6 +46,19 @@ int platform_child_main(const char *mode) {
         return 4;   // not reached: SIGTERM ends the process
     }
 #endif
+#ifndef _WIN32
+    if (strcmp(mode, "parent-sleep") == 0) {   // starts a report-sleep child (as a tool starts KataGo), passes its pid on, then until killed
+        if (signal(SIGCHLD, SIG_IGN) == SIG_ERR) return 1;   // nothing waits for the child: it must not stay as a zombie
+        pid_t pid = fork();
+        if (pid < 0) return 1;
+        if (pid == 0) {
+            for (;;) os_sleep_ms(100);
+        }
+        printf("%lld\n", (long long)pid);
+        fflush(stdout);
+        for (;;) os_sleep_ms(100);
+    }
+#endif
     if (strcmp(mode, "echo") == 0) {   // one line from stdin back to stdout, upper-cased; exit code 3
         char line[256];
         if (!fgets(line, sizeof(line), stdin)) return 1;
@@ -201,6 +214,30 @@ static void test_termination_stops_children(void) {
 }
 #endif
 
+#ifndef _WIN32
+// Stopping a program stops what it started: the game review's tool runs KataGo under it.
+static void test_kill_stops_descendants(void) {
+    String exe = self_program();
+    StringView args[] = { SV("--platform-child"), SV("parent-sleep") };
+    ProcessSpec spec = { string_sv(&exe), args, countof(args), SV(""), NULL, 0 };
+    Process *p = process_spawn(&spec, NULL);
+    CHECK(p != NULL);
+    if (!p) return;
+    String line = read_line(p);
+    long long grandchild = atoll(string_cstr(&line));
+    CHECK(grandchild > 0 && !process_gone(grandchild));
+    process_kill(p);
+    i32 code = 0;
+    CHECK(process_wait(p, 5000, &code));
+    bool gone = false;
+    for (i32 i = 0; i < 300 && grandchild > 0 && !(gone = process_gone(grandchild)); ++i) os_sleep_ms(10);
+    CHECK(gone);
+    if (!gone && grandchild > 0) kill((pid_t)grandchild, SIGKILL);
+    process_destroy(p);
+    string_free(&line), string_free(&exe);
+}
+#endif
+
 typedef struct Counter {
     Mutex lock;
     i32 value;
@@ -245,6 +282,7 @@ void register_platform_tests(void) {
 #ifndef _WIN32
     test_register("platform/children_share_no_pipes", test_children_share_no_pipes);
     test_register("platform/termination_stops_children", test_termination_stops_children);
+    test_register("platform/kill_stops_descendants", test_kill_stops_descendants);
 #endif
     test_register("platform/threads", test_threads);
     test_register("platform/encoding", test_encoding);

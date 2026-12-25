@@ -194,6 +194,48 @@ static void test_engine_profiles(void) {
     kv_free(&remote);
     if (p && p->args.len == 2) CHECK_SV(string_sv(&p->args.items[1]), SV("b c"));
     engine_profiles_free(&profiles);
+    // The game review's KataGo: installed, on this computer, with the human SL network and an analysis config.
+    {
+        String k = path_join(SV(GIFU_TEST_OUTPUT_DIR), SV("test-review-katago"));
+        os_remove_tree(string_sv(&k));
+        CHECK(os_make_dirs(string_sv(&k)));
+        static const char *const FILES[] = { "katago", "leela", "human.bin.gz", "analysis.cfg" };
+        for (isize i = 0; i < countof(FILES); ++i) {
+            String file = path_join(string_sv(&k), sv(FILES[i]));
+            CHECK(os_write_file(string_sv(&file), SV("x")));
+            string_free(&file);
+        }
+        const char *d = string_cstr(&k);
+        String all = string_format(
+            "leela.kind = gtp\nleela.program = %s/leela\n"                                                                                      // not KataGo
+            "far.kind = katago-gtp\nfar.launcher = ssh box\nfar.program = /opt/katago\nfar.analysis_config = /opt/a.cfg\nfar.human_model = %s/human.bin.gz\n"   // on another machine
+            "plain.kind = katago-gtp\nplain.program = %s/katago\nplain.analysis_config = %s/analysis.cfg\n"                                      // no human network
+            "style.kind = katago-gtp\nstyle.program = %s/katago\nstyle.human_model = %s/human.bin.gz\n"                                          // no analysis config
+            "gone.kind = katago-gtp\ngone.program = %s/missing\ngone.analysis_config = %s/analysis.cfg\ngone.human_model = %s/human.bin.gz\n",   // not installed
+            d, d, d, d, d, d, d, d, d);
+        KvFile none = { 0 }, some = { 0 };
+        kv_parse(&none, string_sv(&all));
+        engine_profiles_from_kv(&none, &vars, &profiles);
+        CHECK(profiles.len == 5 && engine_profiles_find_human_katago(&profiles, NULL) == NULL);
+        CHECK(engine_profiles_find_human_katago(&profiles, engine_profiles_find(&profiles, SV("style"))) == NULL);
+        String more = string_format("slow.kind = katago-gtp\nslow.device = cpu\nslow.program = %s/katago\nslow.analysis_config = %s/analysis.cfg\nslow.human_model = %s/human.bin.gz\n"
+                                    "fast.kind = katago-gtp\nfast.device = gpu\nfast.program = %s/katago\nfast.analysis_config = %s/analysis.cfg\nfast.human_model = %s/human.bin.gz\n",
+                                    d, d, d, d, d, d);
+        kv_parse(&some, string_sv(&more));
+        engine_profiles_from_kv(&some, &vars, &profiles);
+        const EngineProfile *slow = engine_profiles_find(&profiles, SV("slow")), *fast = engine_profiles_find(&profiles, SV("fast"));
+        CHECK(slow && fast && slow->cpu && !fast->cpu);
+        CHECK(engine_profiles_find_human_katago(&profiles, NULL) == fast);                                            // the GPU one first
+        CHECK(engine_profiles_find_human_katago(&profiles, engine_profiles_find(&profiles, SV("leela"))) == fast);   // whatever engine is in use
+        CHECK(engine_profiles_find_human_katago(&profiles, engine_profiles_find(&profiles, SV("style"))) == fast);
+        CHECK(engine_profiles_find_human_katago(&profiles, slow) == slow);                                            // the one in use when it can
+        kv_free(&none);
+        kv_free(&some);
+        string_free(&all);
+        string_free(&more);
+        string_free(&k);
+        engine_profiles_free(&profiles);
+    }
     // A model folder: the chosen network (Settings -> KataGo) wins over the newest one.
     String dir = path_join(SV(GIFU_TEST_OUTPUT_DIR), SV("test-models"));
     os_remove_tree(string_sv(&dir));

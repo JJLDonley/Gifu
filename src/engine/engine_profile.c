@@ -193,6 +193,19 @@ bool engine_profile_available(const EngineProfile *profile) {
     return profile->model.len == 0 || os_file_exists(string_sv(&profile->model));
 }
 
+static bool human_katago(const EngineProfile *p) {
+    return sv_eq(string_sv(&p->kind), SV("katago-gtp")) && !p->launcher.len && p->analysis_config.len && p->human_model.len && engine_profile_available(p);
+}
+
+const EngineProfile *engine_profiles_find_human_katago(const EngineProfileVec *profiles, const EngineProfile *preferred) {
+    if (preferred && human_katago(preferred)) return preferred;
+    const EngineProfile *found = NULL;
+    vec_foreach(EngineProfile, p, profiles) {
+        if (human_katago(p) && (!found || (found->cpu && !p->cpu))) found = p;
+    }
+    return found;
+}
+
 // ---- Factory ------------------------------------------------------------------------
 
 typedef Engine *(*EngineConstructor)(const EngineProfile *profile, StringView human_profile, const KataGoTuning *tuning, String *error);

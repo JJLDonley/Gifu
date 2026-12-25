@@ -85,7 +85,7 @@ static const ConfigField FIELDS[] = {
     INT("sync.interval_ms", sync_interval_ms, 400, 100, 10000),
     STR("sync.area", sync_area, ""),
     INT("tsumego.margin", tsumego_margin, 2, 1, 5),
-    INT("report.compare_rank", report_compare_rank, 16, 0, 16),
+    INT("report.compare_with_rank", report_compare_rank, 16, 0, 16),   // a place in the list of 17 ranks (16 = 9d)
     // Mistakes table: sorted by winrate | points | move; `by` picks which biggest
     // losses are listed when sorted by move number.
     STR("report.mistakes_sort", report_mistakes_sort, "winrate"),

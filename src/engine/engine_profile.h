@@ -64,6 +64,10 @@ void engine_profiles_free(EngineProfileVec *profiles);
 const EngineProfile *engine_profiles_find(const EngineProfileVec *profiles, StringView id);
 // True when the program (and model, if any) exist on disk.
 bool engine_profile_available(const EngineProfile *profile);
+// The KataGo the game review runs, whatever the engine in use is: an installed KataGo on this
+// computer with the human SL network and an analysis config. `preferred` when it is one, else
+// the first such profile on the GPU, else on the CPU. NULL: none is installed.
+const EngineProfile *engine_profiles_find_human_katago(const EngineProfileVec *profiles, const EngineProfile *preferred);
 
 // Factory: maps profile.kind to a concrete Engine implementation. `human_profile`
 // (e.g. "rank_5k", "preaz_1d", "proyear_1990") sets humanSLProfile when the

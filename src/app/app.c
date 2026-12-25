@@ -584,11 +584,9 @@ static void review_log(void *user, StringView line) {
 
 static bool review_start(App *app) {
     if (!app->review_installed) return false;   // Gifu without GoRanks
-    const EngineProfile *profile = app->main.profile;
-    if (!profile || !sv_eq(string_sv(&profile->kind), SV("katago-gtp")) || profile->launcher.len || !profile->analysis_config.len) {
-        return review_skip(app, "it needs a KataGo on this computer with an analysis config");
-    }
-    if (!profile->human_model.len) return review_skip(app, "it needs the human SL network (Engine -> Download engines...)");
+    // The review is always made by KataGo with the human SL network, whatever engine is in use.
+    const EngineProfile *profile = engine_profiles_find_human_katago(&app->engine_profiles, app->main.profile);
+    if (!profile) return review_skip(app, "it needs KataGo and the human SL network on this computer (Engine -> Download engines...)");
     // The tool runs its own KataGo: it must fit in the process budget (engine.max_processes),
     // if need be in the main engine's place.
     i32 others = (app->second.engine != NULL) + (app->opponent.engine != NULL);

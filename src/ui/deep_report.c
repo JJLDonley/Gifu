@@ -971,7 +971,7 @@ void report_block(Ui *ui, StringView title, StringView help) { block(ui, title, 
 enum { TAB_OVERVIEW, TAB_PHASES, TAB_MISTAKES, TAB_CHARTS, TAB_DISTRIBUTION, TAB_AREA, TAB_STYLE, TAB_RANK, TAB_MOVES, TAB_COUNT };
 static const char *const TAB_KEYS[TAB_COUNT] = { "report.tab_overview", "review.tab_phases", "report.tab_mistakes", "review.tab_charts", "report.tab_distribution",
                                                  "review.tab_area",     "report.tab_style",  "report.tab_rank",     "report.tab_moves" };
-static const char *const TAB_FALLBACK[TAB_COUNT] = { "Overview", "Phases", "Mistakes", "Charts", "Distribution", "Area chart", "Style", "Human policy", "All moves" };
+static const char *const TAB_FALLBACK[TAB_COUNT] = { "Overview", "Phases", "Mistakes", "Charts", "Distribution", "Area chart", "Style", "Policy network", "All moves" };
 static const i32 REVIEW_PAGE[TAB_COUNT] = { REVIEW_TAB_TIMELINE, REVIEW_TAB_PHASES, REVIEW_TAB_PROBLEMS, REVIEW_TAB_CHARTS, -1, REVIEW_TAB_AREA, -1, -1, REVIEW_TAB_MOVES };
 
 static bool review_only(i32 tab) { return tab == TAB_PHASES || tab == TAB_AREA; }
