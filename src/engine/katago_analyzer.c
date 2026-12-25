@@ -295,6 +295,13 @@ BatchAnalyzer *katago_analyzer_create(const KataGoAnalyzerSettings *s, String *e
         log_info("started the remote analysis helper");
         return analyzer_on(link, true, s->remote_max_visits);
     }
+    if (s->as_written) {
+        ProcessSpec own = { s->program, s->args, s->arg_count, s->working_dir, NULL, 0 };
+        LineChannel *channel = line_channel_start(&own, error);
+        if (!channel) return NULL;
+        log_info("started analysis engine " SV_FMT " (the user's command)", SV_ARG(s->program));
+        return analyzer_on(channel, false, 0);
+    }
     // Whole games are many positions at modest visits: favour parallel
     // positions (analysis threads) over deep search on each one, unless the user set them.
     String overrides = string_from(SV("reportAnalysisWinratesAs=BLACK"));

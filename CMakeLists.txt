@@ -142,11 +142,13 @@ add_library(gifu_core STATIC
     src/engine/http.c
     src/engine/rank_estimator.c
     src/engine/engine_profile.c
+    src/engine/engine_probe.c
     src/app/commands.c
     src/app/keymap.c
     src/app/config.c
     src/app/i18n.c
     src/app/installer.c
+    src/app/custom_engines.c
     src/app/board_sync.c
     src/app/app_sync.c
     src/app/update.c
@@ -198,6 +200,7 @@ add_executable(gifu
     src/ui/text_input.c
     src/ui/form.c
     src/ui/setup.c
+    src/ui/custom_engines.c
     src/ui/update_dialog.c
     src/ui/console_dialog.c
     src/ui/estimate_panels.c
@@ -280,6 +283,7 @@ if(GIFU_BUILD_TESTS AND EXISTS ${CMAKE_SOURCE_DIR}/tests/test_main.c)
         tests/test_analysis.c
         tests/test_data.c
         tests/test_installer.c
+        tests/test_custom_engines.c
         tests/test_theme.c
         tests/test_layout.c
         tests/test_interop.c

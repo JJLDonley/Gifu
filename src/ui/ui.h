@@ -5,7 +5,9 @@
 
 #include "app/app.h"
 #include "core/estimate.h"
+#include "app/custom_engines.h"
 #include "app/installer.h"
+#include "engine/engine_probe.h"
 #include "base/sexpr.h"
 #include "ui/anim.h"
 #include "ui/background.h"
@@ -48,6 +50,7 @@ typedef enum UiDialog {
     UI_DIALOG_UPDATE,
     UI_DIALOG_PROFILE,
     UI_DIALOG_CONSOLE,
+    UI_DIALOG_CUSTOM_ENGINES,
 } UiDialog;
 
 // Theme editor state (theme_editor.c): `edit` is the live copy ui->theme points to while open.
@@ -212,6 +215,21 @@ typedef struct Ui {
     bool setup_engine, setup_human;
     bool setup_libraries;   // NVIDIA's libraries for the chosen build
     u32 setup_networks;   // network families to download (bit i: katago_family_at(i))
+
+    // Custom engines (custom_engines.c).
+    struct {
+        bool loaded;
+        CustomEngineVec list;
+        bool editing;                           // the form is open
+        String editing_id;                      // the engine in the form ("" = a new one)
+        TextEdit name, command, analysis;
+        EngineProbe *probe, *analysis_probe;    // the check before saving: the engine, then its whole-game command
+        EngineProbeResult found;                // what the engine said it is
+        f64 check_started;
+        char log[200];                          // the checked program's latest log line
+        char message[512];                      // how the last check or save went
+        bool message_bad;
+    } custom;
 
     // Comment editor state.
     TextEdit comment;
@@ -383,6 +401,9 @@ void engine_setup_dialog(Ui *ui);   // setup.c
 void engine_setup_poll(Ui *ui);     // reload engines once an install finishes
 void update_dialog(Ui *ui);         // update_dialog.c
 void console_dialog(Ui *ui);        // console_dialog.c
+void custom_engines_dialog(Ui *ui);   // custom_engines.c
+void custom_engines_poll(Ui *ui);     // every frame
+void custom_engines_shutdown(Ui *ui);
 void panel_territory(Ui *ui);       // estimate_panels.c: territory estimate
 void panel_confidence(Ui *ui);      // secure / likely / unclaimed bar
 void panel_human_winrate(Ui *ui);   // the win chance for humans of a chosen strength

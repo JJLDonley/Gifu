@@ -480,18 +480,19 @@ static const EngineVTable KATAGO_VTABLE = {
 
 Engine *katago_engine_create(const KataGoSettings *settings, String *error) {
     // katago gtp -model M -config C -override-config reportAnalysisWinratesAs=SIDETOMOVE [extra...]
-    StringView args[32];
+    StringView args[48];
     isize argc = 0;
-    args[argc++] = SV("gtp");
-    if (settings->model.len) {
+    bool own = !settings->as_written;   // Gifu builds the command (else it is the user's, run as written)
+    if (own) args[argc++] = SV("gtp");
+    if (own && settings->model.len) {
         args[argc++] = SV("-model");
         args[argc++] = settings->model;
     }
-    if (settings->config.len) {
+    if (own && settings->config.len) {
         args[argc++] = SV("-config");
         args[argc++] = settings->config;
     }
-    if (settings->human_model.len) {
+    if (own && settings->human_model.len) {
         args[argc++] = SV("-human-model");
         args[argc++] = settings->human_model;
     }
@@ -506,8 +507,10 @@ Engine *katago_engine_create(const KataGoSettings *settings, String *error) {
     if (sv_find(settings->overrides, SV("maxTimePondering")) < 0) string_push(&overrides, SV(",maxTimePondering=1000000000"));
     string_push(&overrides, settings->overrides);
     log_info("katago overrides: " SV_FMT, SV_ARG(string_sv(&overrides)));
-    args[argc++] = SV("-override-config");
-    args[argc++] = string_sv(&overrides);
+    if (own) {
+        args[argc++] = SV("-override-config");
+        args[argc++] = string_sv(&overrides);
+    }
     for (isize i = 0; i < settings->extra_arg_count && argc < (isize)countof(args); ++i) args[argc++] = settings->extra_args[i];
 
     ProcessSpec spec = { settings->program, args, argc, settings->working_dir, settings->launcher, settings->launcher_count };

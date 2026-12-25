@@ -1,5 +1,6 @@
 #include "app/app.h"
 #include "app/ai_style.h"
+#include "app/custom_engines.h"
 #include "app/updater.h"
 
 #include "platform/file_dialog.h"
@@ -586,7 +587,7 @@ static bool review_start(App *app) {
     if (!app->review_installed) return false;   // Gifu without GoRanks
     // The review is always made by KataGo with the human SL network, whatever engine is in use.
     const EngineProfile *profile = engine_profiles_find_human_katago(&app->engine_profiles, app->main.profile);
-    if (!profile) return review_skip(app, "it needs KataGo and the human SL network on this computer (Engine -> Download engines...)");
+    if (!profile) return review_skip(app, "it needs KataGo and the human SL network on this computer (Analysis -> Download engines...)");
     // The tool runs its own KataGo: it must fit in the process budget (engine.max_processes),
     // if need be in the main engine's place.
     i32 others = (app->second.engine != NULL) + (app->opponent.engine != NULL);
@@ -1077,7 +1078,7 @@ void app_rank_start(App *app) {
             app_set_status(app, "Rank estimate starts when the engine is ready");
         } else {
             app_set_status(app, app->human_available ? "Rank estimate needs an engine with the human network (Settings -> Engine)"
-                                                     : "Rank estimate needs the human SL network (Engine -> Download engines...)");
+                                                     : "Rank estimate needs the human SL network (Analysis -> Download engines...)");
         }
         return;
     }
@@ -1331,7 +1332,7 @@ static void opponent_start(App *app) {
     if (!engine_profile_available(p)) {
         s->status = ENGINE_STATUS_FAILED;
         s->error = string_format("%s is not installed", string_cstr(&p->name));
-        app_set_status(app, "Opponent: %s is not installed (Engine -> Download engines)", string_cstr(&p->name));
+        app_set_status(app, "Opponent: %s is not installed (Analysis -> Download engines)", string_cstr(&p->name));
         return;
     }
     opponent_make_room(app);
@@ -1528,7 +1529,7 @@ static void main_engine_update(App *app) {
                     bool cuda = sv_find(string_sv(&app->main.profile->program), SV("-cuda/")) >= 0;
                     app->main.error = string_from(ev.text.len && sv_eq(string_sv(&app->main.profile->kind), SV("katago-remote")) ? ev.text
                                                   : cuda ? SV("KataGo CUDA did not start: it needs an NVIDIA graphics card with a current driver, and NVIDIA's "
-                                                              "libraries (Engine -> Download engines...)")
+                                                              "libraries (Analysis -> Download engines...)")
                                                          : SV("engine exited (see engine log)"));
                 }
                 break;
@@ -2073,7 +2074,7 @@ static void cmd_new(void *c) {
     app->ai_plays[STONE_WHITE] = engine_color == STONE_WHITE;
     app->play_layout = true;   // a new game: the play layout
     if (engine_color != STONE_EMPTY && ai_style_from(string_sv(&app->config.ai_style)) == AI_STYLE_HUMAN && !app->human_available) {
-        app_set_status(app, "Human-style play needs the human SL network (Engine -> Download engines...); the engine plays normally");
+        app_set_status(app, "Human-style play needs the human SL network (Analysis -> Download engines...); the engine plays normally");
     }
 }
 
@@ -2211,7 +2212,7 @@ static void cmd_toggle_human(void *c) {
     App *app = c;
     app->config.show_human_policy = !app->config.show_human_policy;
     if (app->config.show_human_policy && !app->human_available) {
-        app_set_status(app, "Human moves need the human SL network (Engine -> Download engines...)");
+        app_set_status(app, "Human moves need the human SL network (Analysis -> Download engines...)");
     }
 }
 static bool shows_human(const void *c) { return CAPP(c)->config.show_human_policy; }
@@ -2337,6 +2338,10 @@ static void load_engine_profiles(App *app) {
     PathVars vars = { app->root_dir, app->exe_dir, string_sv(&app->config.katago_network), string_sv(&app->config.katago_human_network) };
     KvFile engines_kv = { 0 };
     load_kv_layers(app, "engines.kv", &engines_kv);
+    // The user's own engines (Analysis -> Custom engines...), after the shipped and hand-written profiles.
+    String custom = path_join(string_sv(&app->config_dir), SV(CUSTOM_ENGINES_FILE));
+    if (kv_load(&engines_kv, string_sv(&custom))) log_info("custom engines: %s", string_cstr(&custom));
+    string_free(&custom);
     engine_profiles_from_kv(&engines_kv, &vars, &app->engine_profiles);
     kv_free(&engines_kv);
     app->human_available = engine_profiles_find_human(&app->engine_profiles, SV("")) != NULL;

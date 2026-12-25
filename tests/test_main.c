@@ -45,15 +45,19 @@ void register_remote_tests(void);
 void register_move_edit_tests(void);
 void register_capture_linux_tests(void);
 int platform_child_main(const char *mode);
+void register_custom_engine_tests(void);
+int engine_child_main(const char *mode);
 
 int main(int argc, char **argv) {
     if (argc > 2 && strcmp(argv[1], "--platform-child") == 0) return platform_child_main(argv[2]);   // tests/test_platform.c
+    if (argc > 2 && strcmp(argv[1], "--engine-child") == 0) return engine_child_main(argv[2]);       // tests/test_custom_engines.c
     register_str_tests();
     register_board_tests();
     register_sgf_tests();
     register_analysis_tests();
     register_data_tests();
     register_installer_tests();
+    register_custom_engine_tests();
     register_theme_tests();
     register_layout_tests();
     register_interop_tests();

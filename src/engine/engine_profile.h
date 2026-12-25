@@ -44,6 +44,12 @@ typedef struct EngineProfile {
     StringVec args;
     StringVec launcher;   // e.g. ssh -T user@host: the engine runs remotely
     StringVec platforms;   // empty = all
+    // An engine of the user's own, given as the command that starts it (field `command`): program and args are
+    // that command, run exactly as written. Gifu adds no argument, so the KataGo settings do not apply to it.
+    bool as_written;
+    // The same for whole games (field `analysis_command`, e.g. katago analysis -model M -config C).
+    String analysis_program;
+    StringVec analysis_args;
 } EngineProfile;
 
 typedef Vec(EngineProfile) EngineProfileVec;
@@ -57,6 +63,10 @@ typedef struct PathVars {
 } PathVars;
 
 String path_vars_expand(const PathVars *vars, StringView text);
+
+// A command line as typed in a terminal, in its words: spaces separate them, "..." and '...' keep a word with
+// spaces together (the quotes go; \" inside "..." is a quote). Backslashes stay: Windows paths have them.
+void engine_command_split(StringView command, StringVec *out);
 
 // Adds/overrides profiles from a key=value file (only those for this platform).
 void engine_profiles_from_kv(const KvFile *kv, const PathVars *vars, EngineProfileVec *out);

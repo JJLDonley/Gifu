@@ -170,7 +170,7 @@ static isize collect_options(Ui *ui, const Sexpr *v, ChoiceOption *out, isize ca
             const Sexpr *value = sexpr_next_arg(o, NULL);
             if (!value) continue;
             const Sexpr *label = sexpr_next_arg(o, value);
-            // Human-like play needs KataGo's human network (Engine -> Download engines).
+            // Human-like play needs KataGo's human network (Analysis -> Download engines).
             bool available = !(sv_eq(field_key(v), SV("ai.style")) && sv_eq(value->text, SV("human")) && !ui->app->human_available);
             out[n++] = (ChoiceOption){ value->text, value->number, label ? label->text : value->text, available };
         }
@@ -742,6 +742,7 @@ void ui_dialogs(Ui *ui) {
         case UI_DIALOG_LAYOUT_EDITOR: layout_editor_dialog(ui); break;
         case UI_DIALOG_UPDATE: update_dialog(ui); break;
         case UI_DIALOG_CONSOLE: console_dialog(ui); break;
+        case UI_DIALOG_CUSTOM_ENGINES: custom_engines_dialog(ui); break;
         case UI_DIALOG_PROFILE: ui_modal_shell(ui, app_tr(ui->app, "profile.title", "My profile"), 940, profile_dialog_body, NULL, NULL); break;
     }
 }

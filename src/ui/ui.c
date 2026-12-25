@@ -155,6 +155,10 @@ static void cmd_setup(void *c) {
     UI(c)->setup_init = false;   // re-check what is installed
     open_dialog(UI(c), UI_DIALOG_SETUP);
 }
+static void cmd_custom_engines(void *c) {
+    UI(c)->custom.loaded = false;   // read the list again
+    open_dialog(UI(c), UI_DIALOG_CUSTOM_ENGINES);
+}
 static void cmd_branches(void *c) { UI(c)->app->config.show_branches = !UI(c)->app->config.show_branches; }
 static bool shows_branches(const void *c) { return ((const Ui *)c)->app->config.show_branches; }
 // Cycles none -> last move -> last 5 -> last 10 -> all.
@@ -214,6 +218,7 @@ static void register_ui_commands(Ui *ui) {
         { "analysis.report", "Deep report", "Deep report", cmd_deep_report, deep_report_allowed, deep_report_shown, ui },
         { "analysis.profile", "My profile…", "Profile", cmd_profile, NULL, profile_shown, ui },
         { "engine.setup", "Download engines…", "Setup", cmd_setup, NULL, NULL, ui },
+        { "engine.custom", "Custom engines…", "Custom", cmd_custom_engines, NULL, NULL, ui },
         { "help.check_updates", "Check for updates…", "Updates", cmd_check_updates, NULL, NULL, ui, update_pending },
         { "help.website", "Gifu on GitHub", "GitHub", cmd_website, NULL, NULL, ui },
         { "view.next_tab", "Next tab", "Tab", cmd_next_tab, NULL, NULL, ui },
@@ -378,6 +383,7 @@ void ui_shutdown(Ui *ui) {
     text_edit_free(&ui->theme_editor.name);
     text_edit_free(&ui->theme_editor.hex);
     text_edit_free(&ui->console_input);
+    custom_engines_shutdown(ui);
     if (ui->installer.started) {   // stop a running download cleanly
         installer_cancel(&ui->installer);
         installer_finish(&ui->installer);
@@ -758,6 +764,7 @@ void ui_frame(Ui *ui) {
     if (ui->mouse_released) ui->active_id = 0;
     board_view_prepare(ui);   // render-texture work must happen outside BeginDrawing
     engine_setup_poll(ui);
+    custom_engines_poll(ui);
     update_dialog_poll(ui);
 
     f64 T4 = os_time_seconds();

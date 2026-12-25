@@ -13,9 +13,15 @@ keymap, themes and engines.
 1. Start `gifu` (or `gifu.exe`). On first run the **Engine setup** dialog offers to
    download KataGo (OpenCL, CPU or CUDA build), the strongest network from
    katagotraining.org and the human SL network into `katago/` next to the program. You can
-   reopen it later from Engine → Download engines…. Without a window:
+   reopen it later from Analysis → Download engines…. Without a window:
    `gifu --install all [--backend opencl|eigenavx2|eigen|cuda12.8-cudnn9.8.0]`.
    (Downloads use the system `curl`, which ships with Windows 10+ and Linux.)
+   On Windows the CUDA build's row "NVIDIA libraries" also downloads cuBLAS, NVRTC and
+   cuDNN from NVIDIA (1.6 GB) and puts them beside KataGo, which does not start without them.
+   **Your own engine**: Analysis → Custom engines… takes a name and the command that
+   starts it, as typed in a terminal (`D:\KataGo\katago.exe gtp -model … -config …`, or any
+   other GTP engine). Gifu starts it once to check what it is, then runs it exactly as
+   written. For KataGo, a second command (`katago analysis …`) makes Analyse game use it too.
 2. Open an SGF with Ctrl+O or drag it onto the window.
 3. For human-like play and evaluation, pick the "KataGo · Human style" engine in Settings
    and choose its strength (20k–9d, Pro).

@@ -72,6 +72,52 @@ static String resolve_model(String path, StringView preferred) {
     return chosen;
 }
 
+void engine_command_split(StringView command, StringVec *out) {
+    String word = { 0 };
+    bool in_word = false;
+    char quote = 0;
+    for (isize i = 0; i < command.len; ++i) {
+        char c = command.data[i];
+        if (quote) {
+            if (c == '\\' && quote == '"' && i + 1 < command.len && command.data[i + 1] == '"') string_push(&word, SV("\"")), ++i;
+            else if (c == quote) quote = 0;
+            else string_push(&word, sv_from_parts(&c, 1));
+        } else if (c == '"' || c == '\'') {
+            quote = c, in_word = true;   // "" is a word too
+        } else if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            if (in_word) vec_push(out, string_from(string_sv(&word)));
+            string_clear(&word), in_word = false;
+        } else {
+            string_push(&word, sv_from_parts(&c, 1)), in_word = true;
+        }
+    }
+    if (in_word) vec_push(out, string_from(string_sv(&word)));
+    string_free(&word);
+}
+
+// A whole command into a program and its arguments.
+static void set_command(String *program, StringVec *args, const PathVars *vars, StringView command) {
+    StringVec words = { 0 };
+    engine_command_split(command, &words);
+    string_vec_free(args);
+    string_clear(program);
+    for (isize i = 0; i < words.len; ++i) {
+        String word = path_vars_expand(vars, string_sv(&words.items[i]));
+        if (i == 0) string_free(program), *program = word;
+        else vec_push(args, word);
+    }
+    string_vec_free(&words);
+}
+
+// Where a program runs when the profile names no folder: its own (KataGo keeps its logs there). A bare
+// name (found on the PATH) or a remote program: where Gifu runs.
+static StringView program_dir(const EngineProfile *p, StringView program) {
+    if (p->working_dir.len) return string_sv(&p->working_dir);
+    if (p->launcher.len) return SV("");
+    StringView dir = path_dirname(program);
+    return p->as_written && !os_dir_exists(dir) ? SV("") : dir;
+}
+
 static void profile_free(EngineProfile *p) {
     string_free(&p->id);
     string_free(&p->name);
@@ -85,6 +131,8 @@ static void profile_free(EngineProfile *p) {
     string_vec_free(&p->args);
     string_vec_free(&p->launcher);
     string_vec_free(&p->platforms);
+    string_free(&p->analysis_program);
+    string_vec_free(&p->analysis_args);
 }
 
 static EngineProfile *profile_for(EngineProfileVec *out, StringView id) {
@@ -122,6 +170,8 @@ void engine_profiles_from_kv(const KvFile *kv, const PathVars *vars, EngineProfi
         else if (sv_eq(field, SV("device"))) p->cpu = sv_eq(e->value, SV("cpu")), p->device_set = true;
         else if (sv_eq(field, SV("working_dir"))) set_field(&p->working_dir, path_vars_expand(vars, e->value));
         else if (sv_eq(field, SV("arg"))) vec_push(&p->args, path_vars_expand(vars, e->value));
+        else if (sv_eq(field, SV("command"))) set_command(&p->program, &p->args, vars, e->value), p->as_written = true;
+        else if (sv_eq(field, SV("analysis_command"))) set_command(&p->analysis_program, &p->analysis_args, vars, e->value);
         else if (sv_eq(field, SV("launcher"))) {
             string_vec_free(&p->launcher);
             StringView rest = e->value;
@@ -188,6 +238,7 @@ const EngineProfile *engine_profiles_find(const EngineProfileVec *profiles, Stri
 
 bool engine_profile_available(const EngineProfile *profile) {
     if (profile->launcher.len) return true;   // remote: files live on the other machine
+    if (profile->as_written) return profile->program.len > 0;   // the user's command: it may be a name on the PATH, or ssh
     if (!os_file_exists(string_sv(&profile->program))) return false;
     if (profile->human_required && profile->human_model.len == 0) return false;
     return profile->model.len == 0 || os_file_exists(string_sv(&profile->model));
@@ -213,7 +264,7 @@ typedef Engine *(*EngineConstructor)(const EngineProfile *profile, StringView hu
 
 // KataGoSettings for a profile; `storage` holds the arrays the settings point into.
 typedef struct SettingsStorage {
-    StringView extra[16];
+    StringView extra[40];
     StringView launcher[16];
 } SettingsStorage;
 
@@ -225,8 +276,7 @@ static KataGoSettings settings_for(const EngineProfile *p, SettingsStorage *st) 
     vec_foreach(String, l, &p->launcher) {
         if (launcher_count < (isize)countof(st->launcher)) st->launcher[launcher_count++] = string_sv(l);
     }
-    StringView working_dir = string_sv(&p->working_dir);
-    if (working_dir.len == 0 && !p->launcher.len) working_dir = path_dirname(string_sv(&p->program));
+    StringView working_dir = program_dir(p, string_sv(&p->program));
     return (KataGoSettings){
         .launcher = st->launcher,
         .launcher_count = launcher_count,
@@ -238,6 +288,7 @@ static KataGoSettings settings_for(const EngineProfile *p, SettingsStorage *st) 
         .human_model = string_sv(&p->human_model),
         .extra_args = st->extra,
         .extra_arg_count = n,
+        .as_written = p->as_written,
     };
 }
 
@@ -255,7 +306,7 @@ static Engine *create_katago_gtp(const EngineProfile *p, StringView human_profil
     KataGoSettings settings = settings_for(p, &st);
     settings.human_profile = human_profile;
     String overrides = { 0 };
-    katago_tuning_overrides(tuning, false, string_sv(&p->program), &overrides);
+    if (!p->as_written) katago_tuning_overrides(tuning, false, string_sv(&p->program), &overrides);
     settings.overrides = string_sv(&overrides);
     Engine *engine = katago_engine_create(&settings, error);
     string_free(&overrides);
@@ -313,8 +364,9 @@ Engine *engine_create(const EngineProfile *profile, StringView human_profile, co
 
 bool engine_profile_can_batch(const EngineProfile *profile) {
     if (profile && sv_eq(string_sv(&profile->kind), SV("katago-remote"))) return true;   // the same protocol, over the connection
-    return profile && sv_eq(string_sv(&profile->kind), SV("katago-gtp")) && profile->analysis_config.len &&
-           (profile->launcher.len || os_file_exists(string_sv(&profile->analysis_config)));
+    if (!profile || !sv_eq(string_sv(&profile->kind), SV("katago-gtp"))) return false;
+    if (profile->analysis_program.len) return true;   // the user's own analysis command
+    return profile->analysis_config.len && (profile->launcher.len || os_file_exists(string_sv(&profile->analysis_config)));
 }
 
 BatchAnalyzer *batch_analyzer_create(const EngineProfile *profile, const KataGoTuning *tuning, String *error) {
@@ -329,8 +381,19 @@ BatchAnalyzer *batch_analyzer_create(const EngineProfile *profile, const KataGoT
         };
         return katago_analyzer_create(&remote, error);
     }
-    StringView working_dir = string_sv(&profile->working_dir);
-    if (working_dir.len == 0 && !profile->launcher.len) working_dir = path_dirname(string_sv(&profile->program));
+    if (profile->analysis_program.len) {   // the user's command, as written
+        StringView args[32];
+        isize argc = 0;
+        vec_foreach(String, a, &profile->analysis_args) {
+            if (argc < (isize)countof(args)) args[argc++] = string_sv(a);
+        }
+        KataGoAnalyzerSettings own = {
+            .program = string_sv(&profile->analysis_program), .working_dir = program_dir(profile, string_sv(&profile->analysis_program)),
+            .args = args, .arg_count = argc, .as_written = true,
+        };
+        return katago_analyzer_create(&own, error);
+    }
+    StringView working_dir = program_dir(profile, string_sv(&profile->program));
     StringView launcher[16];
     isize launcher_count = 0;
     vec_foreach(String, l, &profile->launcher) {
