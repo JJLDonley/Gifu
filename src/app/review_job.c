@@ -1,8 +1,10 @@
 #include "app/review_job.h"
 
+#include "engine/katago_remote.h"
 #include "platform/line_channel.h"
 #include "platform/os.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 
 struct ReviewJob {
@@ -17,21 +19,32 @@ struct ReviewJob {
 
 ReviewJob *review_job_start(const ReviewJobSpec *s, String *error) {
     String visits = string_format("%d", s->visits);
-    StringView args[] = {
-        s->out_dir, s->sgf, SV("--visits"), string_sv(&visits), SV("--katago"), s->katago, SV("--model"), s->model,
-        SV("--human-model"), s->human_model, SV("--config"), s->config, SV(""), SV(""), SV(""), SV(""),
+    StringView args[16] = { s->out_dir, s->sgf, SV("--visits"), string_sv(&visits) };
+    isize argc = 4;
+    const struct { const char *option; StringView value; } given[] = {
+        { "--katago", s->katago }, { "--model", s->model }, { "--human-model", s->human_model }, { "--config", s->config },
+        { "--raw", s->raw },       { "--overrides", s->overrides },
     };
-    isize argc = countof(args) - 4;
-    if (s->raw.len) {
-        args[argc++] = SV("--raw");
-        args[argc++] = s->raw;
+    for (isize i = 0; i < countof(given); ++i) {   // an empty one is not given: a regrade needs no KataGo, a remote one no files
+        if (!given[i].value.len) continue;
+        args[argc++] = sv(given[i].option);
+        args[argc++] = given[i].value;
     }
-    if (s->overrides.len) {
-        args[argc++] = SV("--overrides");
-        args[argc++] = s->overrides;
+    // The tool's process inherits these; they are taken out of ours again at once.
+    if (s->remote_address.len) {
+        char open[16];
+        snprintf(open, sizeof(open), "%d", MAX(s->remote_open, 1));
+        os_set_env(KATAGO_REMOTE_ADDRESS_ENV, s->remote_address);
+        os_set_env(KATAGO_REMOTE_OPEN_ENV, sv(open));
+        os_set_env("GORANK_MODEL", s->network);   // the tool names the network by this when no --model is given
     }
     ProcessSpec spec = { s->program, args, argc, SV(""), NULL, 0 };
     LineChannel *channel = line_channel_start(&spec, error);
+    if (s->remote_address.len) {
+        os_set_env(KATAGO_REMOTE_ADDRESS_ENV, SV(""));
+        os_set_env(KATAGO_REMOTE_OPEN_ENV, SV(""));
+        os_set_env("GORANK_MODEL", SV(""));
+    }
     string_free(&visits);
     if (!channel) return NULL;
     ReviewJob *job = calloc(1, sizeof(ReviewJob));

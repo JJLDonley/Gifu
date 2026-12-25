@@ -31,6 +31,12 @@ typedef struct ReviewJobSpec {
     StringView config;        // analysis config
     StringView overrides;     // "key=value,key=value" or empty
     i32 visits;
+    // A remote KataGo: `katago` is this program (engine/katago_remote.h: it stands in for
+    // `katago analysis`), model, human_model and config are empty, and the address reaches the
+    // tool's process in its environment. `network` is what the review says it was made with.
+    StringView remote_address;
+    i32 remote_open;   // positions at the remote KataGo at a time
+    StringView network;
 } ReviewJobSpec;
 
 typedef struct ReviewJob ReviewJob;

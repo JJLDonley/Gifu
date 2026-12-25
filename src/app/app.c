@@ -165,6 +165,7 @@ AnalysisRequest app_analysis_request(const App *app) {
         .include_ownership = app->config.show_ownership || app->ownership_wanted,
         .max_candidates = app->config.max_candidates,
         .region = app->region,
+        .max_visits = app->batch_running ? app->config.analysis_game_visits : app->config.analysis_max_visits,
     };
 }
 
@@ -212,6 +213,7 @@ KataGoTuning app_katago_tuning(const App *app) {
         .extra = string_sv(&c->katago_overrides),
         .remote_url = sv_trim(string_sv(&c->katago_remote_url)),
         .remote_max_visits = c->katago_remote_max_visits,
+        .remote_open = c->katago_remote_parallel,
     };
 }
 
@@ -371,6 +373,9 @@ static bool analyzer_ensure(App *app) {
     }
     if (app->analyzer) return true;
     if (!engine_profile_can_batch(app->main.profile)) return false;
+    // A remote KataGo that is the engine in use analyses the game itself, over the connection it has
+    // (a server may take one connection for an address).
+    if (app->main.engine && sv_eq(string_sv(&app->main.profile->kind), SV("katago-remote"))) return false;
     i32 running = (app->main.engine != NULL) + (app->second.engine != NULL) + (app->opponent.engine != NULL);
     if (running + 1 > app->config.engine_max_processes) return false;
     String err = { 0 };
@@ -462,7 +467,7 @@ void app_batch_stop(App *app) {
     app->batch_nodes = NULL;
     app->batch_count = app->batch_index = 0;
     app->main.synced_node = NULL;   // go back to following the current node
-    if (!app->batch_restore_analysis) app_set_analysis(app, false);
+    app_set_analysis(app, app->batch_restore_analysis);   // (on again: with the request of an analysis that is not a game's)
 }
 
 // Game analysis over GTP still has to analyse `node`: the analysing engine has not
@@ -473,11 +478,18 @@ static bool batch_needs(const App *app, const GameNode *node) {
 }
 
 static bool review_start(App *app);
+static void batch_start_plain(App *app);
 
 void app_batch_start(App *app) {
     if (!app->main.engine) return;
     app_batch_stop(app);
     if (review_start(app)) return;  // GoRanks installed: the analysis that also makes the game's review
+    batch_start_plain(app);
+}
+
+// The game's analysis without a review.
+static void batch_start_plain(App *app) {
+    if (!app->main.engine) return;
     if (flash_start(app)) return;   // fast path: KataGo JSON analysis
     enum { MAX_LINE = 4096 };
     GameNode **line = malloc(sizeof(GameNode *) * MAX_LINE);
@@ -610,13 +622,12 @@ static void review_log(void *user, StringView line) {
 
 static bool review_start(App *app) {
     if (!app->review_installed) return false;   // Gifu without GoRanks
-    // The review is always made by KataGo with the human SL network, whatever engine is in use.
-    const EngineProfile *profile = engine_profiles_find_human_katago(&app->engine_profiles, app->main.profile);
-    if (!profile) return review_skip(app, "it needs KataGo and the human SL network on this computer (Analysis -> Download engines...)");
-    // The tool runs its own KataGo: it must fit in the process budget (engine.max_processes),
-    // if need be in the main engine's place.
-    i32 others = (app->second.engine != NULL) + (app->opponent.engine != NULL);
-    if (others + 1 > app->config.engine_max_processes) return review_skip(app, "the other engines leave no room for its KataGo (engine.max_processes)");
+    // The review is made by a KataGo with the human SL network: the remote one when that is the engine in
+    // use (this program again, in the place of `katago analysis`), else the one on this computer.
+    StringView address = sv_trim(string_sv(&app->config.katago_remote_url));
+    bool remote = app->main.profile && sv_eq(string_sv(&app->main.profile->kind), SV("katago-remote")) && address.len > 0;
+    const EngineProfile *profile = remote ? app->main.profile : engine_profiles_find_human_katago(&app->engine_profiles, app->main.profile);
+    i32 visits = remote ? MIN(app->config.analysis_game_visits, app->config.katago_remote_max_visits) : app->config.analysis_game_visits;
     GameNode **line = malloc(sizeof(GameNode *) * REVIEW_MAX_TURNS * 2);
     if (!line) abort();
     GameNode **turns = line + REVIEW_MAX_TURNS;
@@ -626,18 +637,31 @@ static bool review_start(App *app) {
         free(line);
         return review_skip(app, "it reads even 19x19 games");
     }
-    String network = review_network(profile);
-    if (!network.len) {
+    // The game holds its analysis at these visits: it is graded from that, no KataGo runs.
+    String saved = { 0 };
+    i32 saved_visits = 0;
+    bool regrade = game_review_raw(turns, turn_count, key, &saved, &saved_visits) && saved_visits == visits;
+    String network = { 0 };
+    const char *missing = NULL;
+    i32 others = (app->second.engine != NULL) + (app->opponent.engine != NULL);
+    if (!regrade && !remote) {
+        // The tool's KataGo must fit in the process budget (engine.max_processes), if need be in the main engine's place.
+        if (!profile) missing = "it needs KataGo and the human SL network on this computer (Analysis -> Download engines...), or KataGo Remote as the engine";
+        else if (others + 1 > app->config.engine_max_processes) missing = "the other engines leave no room for its KataGo (engine.max_processes)";
+        else {
+            network = review_network(profile);
+            if (!network.len) missing = "it needs KataGo's b18 network (kata1-b18c384nbt-...) in the networks folder";
+        }
+    }
+    if (missing) {
         free(line);
-        return review_skip(app, "it needs KataGo's b18 network (kata1-b18c384nbt-...) in the networks folder");
+        string_free(&saved);
+        string_free(&network);
+        return review_skip(app, missing);
     }
     String dir = review_work_file(app, NULL), sgf_path = review_work_file(app, "game.sgf"), saved_path = review_work_file(app, "saved.jsonl.gz");
     String program = review_program(app);
     String sgf = game_review_sgf(app->tree, turns, turn_count);
-    // The game holds its analysis at these visits: it is graded from that, KataGo does not run.
-    String saved = { 0 };
-    i32 saved_visits = 0;
-    bool regrade = game_review_raw(turns, turn_count, key, &saved, &saved_visits) && saved_visits == app->config.analysis_game_visits;
     GameNode *end = line[count - 1];
     free(line);
     line_channel_wait_reapers(4000);   // a review just stopped may still hold files in the working folder
@@ -650,7 +674,9 @@ static bool review_start(App *app) {
     if (!written) {
         review_skip(app, "its folder in the settings folder cannot be written");
     } else {
-        bool paused = !regrade && app->main.engine && others + 2 > app->config.engine_max_processes;
+        // A KataGo on this computer takes the GPU: the main engine makes room when both do not fit. The remote
+        // engine always makes room: a server may take one connection for an address.
+        bool paused = !regrade && app->main.engine && (remote || others + 2 > app->config.engine_max_processes);
         if (!regrade) {
             if (app->rank_batch || app->rank_slot == &app->main) app_rank_stop(app);
             batch_analyzer_destroy(app->analyzer);   // its GPU memory goes to the review's KataGo
@@ -658,15 +684,21 @@ static bool review_start(App *app) {
             if (paused) stop_engine(app);
             line_channel_wait_reapers(4000);   // an engine still shutting down holds the GPU
         }
-        // The user's KataGo settings (Settings -> KataGo), as for every game analysis.
-        KataGoTuning tuning = app_katago_tuning(app);
+        // The user's KataGo settings (Settings -> KataGo), as for every game analysis; a remote KataGo has its own.
         String overrides = { 0 };
-        katago_tuning_overrides(&tuning, true, string_sv(&profile->program), &overrides);   // ",key=value,..."
+        if (!regrade && !remote) {
+            KataGoTuning tuning = app_katago_tuning(app);
+            katago_tuning_overrides(&tuning, true, string_sv(&profile->program), &overrides);   // ",key=value,..."
+        }
+        bool engine = !regrade;   // a regrade is given no KataGo at all
         ReviewJobSpec spec = {
             .program = string_sv(&program), .out_dir = string_sv(&dir), .raw = regrade ? string_sv(&saved_path) : SV(""),
-            .sgf = string_sv(&sgf_path), .katago = string_sv(&profile->program),
-            .model = string_sv(&network), .human_model = string_sv(&profile->human_model), .config = string_sv(&profile->analysis_config),
-            .overrides = sv_drop(string_sv(&overrides), overrides.len ? 1 : 0), .visits = app->config.analysis_game_visits,
+            .sgf = string_sv(&sgf_path), .katago = engine ? string_sv(&profile->program) : SV(""),
+            .model = string_sv(&network), .human_model = engine && !remote ? string_sv(&profile->human_model) : SV(""),
+            .config = engine && !remote ? string_sv(&profile->analysis_config) : SV(""),
+            .overrides = sv_drop(string_sv(&overrides), overrides.len ? 1 : 0), .visits = visits,
+            .remote_address = engine && remote ? address : SV(""), .network = engine && remote ? SV("Remote") : SV(""),
+            .remote_open = app->config.katago_remote_parallel,
         };
         String err = { 0 };
         app->review_job = review_job_start(&spec, &err);
@@ -674,6 +706,7 @@ static bool review_start(App *app) {
         started = app->review_job != NULL;
         if (started) {
             app->review_paused_engine = paused;
+            app->review_job_remote = remote;
             app->review_job_moves = (i32)turn_count - 1;
             app->review_job_regrade = regrade;
             app->review_job_tree = app->tree;
@@ -681,12 +714,12 @@ static bool review_start(App *app) {
             app->review_job_end = end;
             app->review_job_key = key;
             app->batch_restore_analysis = false;
-            if (!paused && !regrade) {   // the live engine stays: give the GPU to the review until it is done
+            if (!paused && !regrade) {   // the live engine stays: the review has the GPU (or the connection) until it is done
                 app->batch_restore_analysis = app->analysis_enabled;
                 app_set_analysis(app, false);
             }
             if (regrade) app_set_status(app, "Grading game from its saved analysis (%d moves, %d visits each)", app->review_job_moves, saved_visits);
-            else app_set_status(app, "Reviewing game (%d moves, %d visits each)", app->review_job_moves, app->config.analysis_game_visits);
+            else app_set_status(app, "Reviewing game (%d moves, %d visits each)", app->review_job_moves, visits);
         } else {
             review_skip(app, string_cstr(&err));
             if (paused) start_engine(app);
@@ -819,6 +852,16 @@ bool app_review_regrade_file(App *app, StringView path, StringView out, String *
     return ok;
 }
 
+// The remote review failed because the server's KataGo was started without a human SL network
+// (KataGo's own words for it, in the tool's log).
+static bool review_remote_without_human(App *app) {
+    String path = review_work_file(app, "analyse.log"), text = { 0 };
+    bool found = os_read_file(string_sv(&path), &text) && sv_find(string_sv(&text), SV("humanSLProfile")) >= 0;
+    string_free(&path);
+    string_free(&text);
+    return found;
+}
+
 static void review_update(App *app) {
     if (!app->review_job) return;
     ReviewStage stage = review_job_poll(app->review_job, review_log, app);
@@ -826,7 +869,12 @@ static void review_update(App *app) {
     String error = string_from(review_job_error(app->review_job));
     review_drop(app);
     review_resume_engine(app);
-    if (stage == REVIEW_STAGE_FAILED) {
+    if (stage == REVIEW_STAGE_FAILED && app->review_job_remote && review_remote_without_human(app)) {
+        // The review reads the human SL network's answers, and this server's KataGo has none: the game is analysed all the same.
+        review_skip(app, "the remote KataGo has no human SL network");
+        batch_start_plain(app);
+        app_set_status(app, "The remote KataGo has no human SL network: analyzing the game without the review");
+    } else if (stage == REVIEW_STAGE_FAILED) {
         app_set_status(app, "Game review failed: %s", error.len ? string_cstr(&error) : "see the console (F8)");
     } else if (!review_keep(app, &error)) {
         app_set_status(app, "Game review not kept: %s", string_cstr(&error));
@@ -1601,7 +1649,7 @@ static void main_engine_update(App *app) {
                 }
                 if (app->batch_running && app->batch_index < app->batch_count &&
                     app->main.synced_node == app->batch_nodes[app->batch_index] &&
-                    ev.analysis->total_visits >= app->config.analysis_game_visits) {
+                    (ev.analysis->total_visits >= app->config.analysis_game_visits || ev.analysis->done)) {   // (done: a server that gives fewer visits than asked)
                     batch_advance(app);
                 }
                 // Done with this position: stop searching (no endless pondering). Moving to
@@ -1837,7 +1885,7 @@ void app_config_changed(App *app, StringView key) {
         }
     } else if (sv_eq(key, SV("katago.network")) || sv_eq(key, SV("katago.human_network"))) {
         app_reload_engines(app);   // the profiles resolve their network folder again
-    } else if (sv_eq(key, SV("katago.remote_url")) || sv_eq(key, SV("katago.remote_max_visits"))) {
+    } else if (sv_eq(key, SV("katago.remote_url")) || sv_eq(key, SV("katago.remote_max_visits")) || sv_eq(key, SV("katago.remote_parallel"))) {
         // the remote engine connects with the new address (on Apply), also when it could not start without one
         const EngineProfile *remote = engine_profiles_find(&app->engine_profiles, SV("katago-remote"));
         if (remote && app->main.profile == remote) app->restart_main_pending = true;

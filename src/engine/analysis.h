@@ -33,6 +33,7 @@ typedef struct AnalysisSnapshot {
     u8 source;       // EvalSource of the engine (core/game_tree.h): KataGo or Leela
     bool has_ownership;
     f32 ownership[BOARD_MAX_POINTS];   // +1 = owned by side to move
+    bool done;       // the engine's search of this position has ended (an engine that searches to a limit and says so)
 } AnalysisSnapshot;
 
 static inline const Candidate *analysis_best(const AnalysisSnapshot *a) {

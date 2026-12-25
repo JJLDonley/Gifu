@@ -45,7 +45,8 @@ void katago_json_wire_sent(KataGoJsonWire *wire, KataGoJsonKind kind, f64 now); 
 // The query that is out is not wanted any more. True: it is to be asked to stop (the first time it is dropped).
 bool katago_json_wire_drop(KataGoJsonWire *wire, f64 now);
 void katago_json_wire_answered(KataGoJsonWire *wire, bool last, f64 now);         // an answer for wire->id; `last`: no more follow
-// No answer for too long: a dropped query after 10 s (the server never said it stopped), a wanted one after 120 s.
+// No answer for too long: a dropped query after 15 s (nobody said it stopped), a wanted one after 330 s. The
+// remote helper gives every query an answer sooner than that (engine/katago_remote.h): this is the last resort.
 bool katago_json_wire_overdue(const KataGoJsonWire *wire, f64 now);
 
 typedef struct KataGoJsonQuery {

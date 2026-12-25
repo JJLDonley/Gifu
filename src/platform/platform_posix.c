@@ -609,3 +609,11 @@ bool text_to_utf8(StringView charset, StringView input, String *out) {
 }
 
 void os_stdio_plain(void) { signal(SIGPIPE, SIG_IGN); }
+
+bool os_set_env(const char *name, StringView value) {
+    if (!value.len) return unsetenv(name) == 0;
+    String text = string_from(value);
+    bool ok = setenv(name, string_cstr(&text), 1) == 0;
+    string_free(&text);
+    return ok;
+}

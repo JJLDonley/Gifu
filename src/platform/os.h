@@ -44,6 +44,8 @@ f64 os_time_seconds(void);   // monotonic
 // carry lines untouched (no text translation), and a reader that has gone away ends a write, not the program.
 void os_stdio_plain(void);
 void os_sleep_ms(i32 ms);
+// Sets a variable in this process's environment (programs started afterwards inherit it); an empty value removes it.
+bool os_set_env(const char *name, StringView value);
 // Logs the caller's stack as offsets into the executable ("#3 gifu+0x38020"),
 // for symbolizing a user's log with llvm-symbolizer (debug builds have the symbols).
 void os_log_backtrace(void);

@@ -287,7 +287,9 @@ static BatchAnalyzer *analyzer_on(LineChannel *channel, bool remote, i32 remote_
 
 BatchAnalyzer *katago_analyzer_create(const KataGoAnalyzerSettings *s, String *error) {
     if (s->remote_url.len) {   // the helper: its first input line is the address
-        StringView helper[] = { SV("--remote-katago") };
+        char open[16];
+        snprintf(open, sizeof(open), "%d", MAX(s->remote_open, 1));
+        StringView helper[] = { SV("--remote-katago"), sv(open) };
         ProcessSpec remote = { s->program, helper, countof(helper), SV_NULL, NULL, 0 };
         LineChannel *link = line_channel_start(&remote, error);
         if (!link) return NULL;

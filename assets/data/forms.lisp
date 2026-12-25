@@ -48,6 +48,8 @@
     (choice engine2 :source engines :dropdown :label settings.engine2 :fallback "Second engine (compare / matches)")
     (text katago.remote_url :when "engine=katago-remote|engine2=katago-remote|ai.engine=katago-remote" :secret
           :placeholder "wss://..." :label settings.remote_url :fallback "Remote address")
+    (number katago.remote_parallel :when "engine=katago-remote|engine2=katago-remote|ai.engine=katago-remote" :min 1 :max 16 :step 1 :format "%.0f"
+            :label settings.remote_parallel :fallback "Remote positions at once")
     (number engine.max_processes :min 1 :max 4 :step 1 :format "%.0f" :label settings.max_processes :fallback "KataGo processes at once (GPU memory)"))
   ;; Engines of the user's own, each a name and the command that starts it (<config_dir>/custom_engines.kv).
   (section custom.title :fallback "Custom engines"

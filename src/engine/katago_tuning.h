@@ -18,6 +18,7 @@ typedef struct KataGoTuning {
     StringView extra;              // "key=value, ..." (user)
     StringView remote_url;         // the remote KataGo's address (ws:// or wss://; may hold the user's key: never logged)
     i32 remote_max_visits;         // the most visits the remote KataGo gives one position
+    i32 remote_open;               // positions at the remote KataGo at a time (1: send one, wait for its answer)
 } KataGoTuning;
 
 // Appends ",key=value" pairs for the GTP engine (analysis = false) or the JSON

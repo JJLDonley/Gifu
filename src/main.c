@@ -146,7 +146,9 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--select-area") == 0) return select_area_main(argc, argv);
     }
     // The helper that holds the connection to a remote KataGo (engine/katago_remote.h): nothing of the app is started.
-    if (argc == 2 && strcmp(argv[1], "--remote-katago") == 0) return katago_remote_bridge_main();
+    if ((argc == 2 || argc == 3) && strcmp(argv[1], "--remote-katago") == 0) return katago_remote_bridge_main(argc == 3 ? atoi(argv[2]) : 1);
+    // The same helper where a tool expects `katago analysis` (the game review's tool).
+    if (argc >= 2 && strcmp(argv[1], "analysis") == 0 && getenv(KATAGO_REMOTE_ADDRESS_ENV)) return katago_remote_stand_in_main(argc, argv);
     // A window of a running Gifu: a view from its first step on. It reads what the app sends, and it writes no
     // file and starts no program.
     for (int i = 1; i < argc; ++i) {

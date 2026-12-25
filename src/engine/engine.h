@@ -43,6 +43,7 @@ typedef struct AnalysisRequest {
     bool include_ownership;
     i32 max_candidates;   // 0 = engine default
     BoardRegion region;   // when active, only moves inside it are searched (tsumego)
+    i32 max_visits;       // an engine that searches a position to a limit (the remote KataGo) searches no further than this; 0 = its own limit
 } AnalysisRequest;
 
 typedef struct MoveRequest {

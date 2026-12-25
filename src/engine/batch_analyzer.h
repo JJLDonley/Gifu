@@ -69,6 +69,7 @@ typedef struct KataGoAnalyzerSettings {
     // connection to `remote_url`; model, config and overrides are the server's own.
     StringView remote_url;
     i32 remote_max_visits;        // the most visits the server gives one position
+    i32 remote_open;              // positions at the server at a time
     // The user's own command: `program` with `args` and nothing else. KataGo's analysis engine reports
     // win rates for Black unless its config says otherwise, which is what Gifu reads.
     bool as_written;

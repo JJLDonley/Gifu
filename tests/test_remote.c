@@ -4,6 +4,7 @@
 
 #include "engine/batch_analyzer.h"
 #include "engine/katago_json_engine.h"
+#include "engine/katago_remote.h"
 #include "platform/websocket.h"
 #include "ui/text_edit.h"
 
@@ -216,6 +217,143 @@ static void test_remote_game_query(void) {
     string_free(&q);
 }
 
+static void lines_free(StringVec *v) {
+    vec_foreach(String, s, v) string_free(s);
+    vec_clear(v);
+}
+
+// The helper sends one position and waits for its answer before the next one goes.
+static void test_remote_pacer(void) {
+    RemotePacer p;
+    remote_pacer_init(&p, 1);
+    StringVec send = { 0 }, print = { 0 };
+    // Three queries written at once: the first goes, two wait.
+    remote_pacer_query(&p, SV("{\"id\":\"g#t0\",\"moves\":[],\"analyzeTurns\":[0]}"), 10.0, &send, &print);
+    remote_pacer_query(&p, SV("{\"id\":\"g#t1\",\"moves\":[[\"B\",\"Q16\"]],\"analyzeTurns\":[1]}"), 10.0, &send, &print);
+    remote_pacer_query(&p, SV("{\"id\":\"g#t2\",\"moves\":[[\"B\",\"Q16\"],[\"W\",\"D4\"]]}"), 10.0, &send, &print);
+    CHECK(send.len == 1 && print.len == 0 && p.open.len == 1 && p.waiting.len == 2);
+    CHECK(sv_find(string_sv(&send.items[0]), SV("\"g#t0\"")) > 0);
+    lines_free(&send);
+    // A report during the search, a warning and an answer for some other id send nothing.
+    remote_pacer_answer(&p, SV("{\"id\":\"g#t0\",\"isDuringSearch\":true,\"moveInfos\":[]}"), 11.0, &send);
+    remote_pacer_answer(&p, SV("{\"id\":\"g#t0\",\"warning\":\"unused field\"}"), 11.0, &send);
+    remote_pacer_answer(&p, SV("{\"id\":\"other\",\"isDuringSearch\":false}"), 11.0, &send);
+    remote_pacer_answer(&p, SV("not json"), 11.0, &send);
+    CHECK(send.len == 0 && p.open.len == 1);
+    // Its answer: the next one goes.
+    remote_pacer_answer(&p, SV("{\"id\":\"g#t0\",\"isDuringSearch\":false,\"moveInfos\":[]}"), 12.0, &send);
+    CHECK(send.len == 1 && p.open.len == 1 && p.waiting.len == 1);
+    CHECK(sv_find(string_sv(&send.items[0]), SV("\"g#t1\"")) > 0);
+    lines_free(&send);
+    // A query stopped before it went out is answered here as KataGo answers it, with its turn (here: its moves), and nothing is sent.
+    remote_pacer_query(&p, SV("{\"id\":\"stop\",\"action\":\"terminate\",\"terminateId\":\"g#t2\"}"), 12.5, &send, &print);
+    CHECK(send.len == 0 && print.len == 1 && p.waiting.len == 0);
+    CHECK_SV(string_sv(&print.items[0]), SV("{\"id\":\"g#t2\",\"isDuringSearch\":false,\"noResults\":true,\"turnNumber\":2}"));
+    lines_free(&print);
+    // A stop for the one at the server goes on; a stop for one that is nowhere does not.
+    remote_pacer_query(&p, SV("{\"id\":\"stop\",\"action\":\"terminate\",\"terminateId\":\"g#t1\"}"), 13.0, &send, &print);
+    CHECK(send.len == 1 && print.len == 0 && p.open.len == 1 && p.open.items[0].stopped);
+    lines_free(&send);
+    remote_pacer_query(&p, SV("{\"id\":\"stop\",\"action\":\"terminate\",\"terminateId\":\"g#t0\"}"), 13.0, &send, &print);
+    CHECK(send.len == 0 && print.len == 0);
+    // An error is an answer too. A question (the version) goes at once, whatever is open.
+    remote_pacer_query(&p, SV("{\"id\":\"n1\",\"moves\":[]}"), 13.5, &send, &print);
+    remote_pacer_query(&p, SV("{\"id\":\"v\",\"action\":\"query_version\"}"), 13.5, &send, &print);
+    CHECK(send.len == 1 && sv_find(string_sv(&send.items[0]), SV("query_version")) > 0);
+    lines_free(&send);
+    remote_pacer_answer(&p, SV("{\"id\":\"g#t1\",\"error\":\"bad query\"}"), 14.0, &send);
+    CHECK(send.len == 1 && sv_find(string_sv(&send.items[0]), SV("\"n1\"")) > 0 && p.open.len == 1);
+    lines_free(&send);
+
+    // A server that never answers: the query is given up with an error, and the next goes.
+    remote_pacer_query(&p, SV("{\"id\":\"n2\",\"moves\":[]}"), 15.0, &send, &print);
+    remote_pacer_tick(&p, 14.0 + REMOTE_PACER_WAIT - 1.0, &send, &print);
+    CHECK(send.len == 0 && print.len == 0);
+    remote_pacer_tick(&p, 14.0 + REMOTE_PACER_WAIT + 1.0, &send, &print);
+    CHECK(print.len == 1 && send.len == 1 && p.open.len == 1 && p.waiting.len == 0);
+    CHECK_SV(string_sv(&print.items[0]), SV("{\"id\":\"n1\",\"error\":\"the remote KataGo did not answer\"}"));
+    lines_free(&send), lines_free(&print);
+    // One that was asked to stop and is not heard of: ten seconds, then "noResults" (reports during its search do not hold it).
+    f64 t = 14.0 + REMOTE_PACER_WAIT + 1.0;
+    remote_pacer_query(&p, SV("{\"id\":\"x\",\"action\":\"terminate_all\"}"), t + 5.0, &send, &print);
+    CHECK(send.len == 1 && p.open.items[0].stopped);
+    lines_free(&send);
+    remote_pacer_answer(&p, SV("{\"id\":\"n2\",\"isDuringSearch\":true}"), t + 9.0, &send);
+    remote_pacer_tick(&p, t + 5.0 + REMOTE_PACER_STOP_WAIT - 0.5, &send, &print);
+    CHECK(print.len == 0 && p.open.len == 1);
+    remote_pacer_tick(&p, t + 5.0 + REMOTE_PACER_STOP_WAIT + 0.5, &send, &print);
+    CHECK(print.len == 1 && p.open.len == 0 && send.len == 0);
+    CHECK_SV(string_sv(&print.items[0]), SV("{\"id\":\"n2\",\"isDuringSearch\":false,\"noResults\":true,\"turnNumber\":0}"));
+    lines_free(&print);
+    remote_pacer_free(&p);
+
+    // Three at a time, for a server that takes them.
+    remote_pacer_init(&p, 3);
+    for (i32 i = 0; i < 5; ++i) {
+        String q = string_format("{\"id\":\"q%d\",\"moves\":[]}", i);
+        remote_pacer_query(&p, string_sv(&q), 1.0, &send, &print);
+        string_free(&q);
+    }
+    CHECK(send.len == 3 && p.open.len == 3 && p.waiting.len == 2);
+    lines_free(&send);
+    remote_pacer_answer(&p, SV("{\"id\":\"q1\",\"isDuringSearch\":false}"), 2.0, &send);   // (answers come in any order)
+    CHECK(send.len == 1 && sv_find(string_sv(&send.items[0]), SV("\"q3\"")) > 0 && p.open.len == 3);
+    lines_free(&send);
+    remote_pacer_free(&p);
+    remote_pacer_init(&p, 0);
+    CHECK(p.limit == 1);
+    remote_pacer_free(&p);
+    vec_free(&send);
+    vec_free(&print);
+}
+
+// In the place of `katago analysis`: a query for a whole game goes out as one a turn, and the answers come back as KataGo's.
+static void test_remote_split_join(void) {
+    StringVec out = { 0 };
+    CHECK(katago_remote_split_query(SV("{\"id\":\"g1.e\",\"moves\":[[\"B\",\"Q16\"],[\"W\",\"D4\"]],\"rules\":\"chinese\",\"komi\":7.5,"
+                                       "\"boardXSize\":19,\"boardYSize\":19,\"analyzeTurns\":[0,2,1],\"maxVisits\":100,\"includeOwnership\":true,"
+                                       "\"overrideSettings\":{\"ignorePreRootHistory\":false,\"reportAnalysisWinratesAs\":\"SIDETOMOVE\"}}"), &out));
+    CHECK(out.len == 3);
+    if (out.len == 3) {
+        CHECK_SV(string_sv(&out.items[0]), SV("{\"id\":\"g1.e#t0\",\"moves\":[],\"rules\":\"chinese\",\"komi\":7.5,\"boardXSize\":19,\"boardYSize\":19,"
+                                              "\"maxVisits\":100,\"includeOwnership\":true,"
+                                              "\"overrideSettings\":{\"reportAnalysisWinratesAs\":\"BLACK\",\"ignorePreRootHistory\":false}}"));
+        CHECK(sv_find(string_sv(&out.items[1]), SV("{\"id\":\"g1.e#t2\",\"moves\":[[\"B\",\"Q16\"],[\"W\",\"D4\"]],")) == 0);
+        CHECK(sv_find(string_sv(&out.items[2]), SV("{\"id\":\"g1.e#t1\",\"moves\":[[\"B\",\"Q16\"]],")) == 0);
+        CHECK(sv_find(string_sv(&out.items[2]), SV("analyzeTurns")) < 0);
+    }
+    lines_free(&out);
+    // No turns named: the query once, with Black's view. A request to stop: as it is. Not an object: refused.
+    CHECK(katago_remote_split_query(SV("{\"id\":\"one\",\"moves\":[],\"maxVisits\":1}"), &out) && out.len == 1);
+    if (out.len == 1) CHECK_SV(string_sv(&out.items[0]), SV("{\"id\":\"one\",\"moves\":[],\"maxVisits\":1,\"overrideSettings\":{\"reportAnalysisWinratesAs\":\"BLACK\"}}"));
+    lines_free(&out);
+    CHECK(katago_remote_split_query(SV("{\"id\":\"s\",\"action\":\"terminate\",\"terminateId\":\"g1.e\"}"), &out) && out.len == 1);
+    if (out.len == 1) CHECK_SV(string_sv(&out.items[0]), SV("{\"id\":\"s\",\"action\":\"terminate\",\"terminateId\":\"g1.e\"}"));
+    lines_free(&out);
+    CHECK(!katago_remote_split_query(SV("[1,2]"), &out) && !katago_remote_split_query(SV("nonsense"), &out) && out.len == 0);
+    vec_free(&out);
+
+    String line = { 0 };
+    RemoteAnswer info;
+    // The search of a position: the query's own id and the turn; the server's own fields are left out.
+    CHECK(katago_remote_join_answer(SV("{\"id\":\"g1.e#t2\",\"isDuringSearch\":false,\"turnNumber\":2,\"moveInfos\":[],\"ownership\":[0.5],\"_elapsed_ms\":41}"), &line, &info));
+    CHECK_SV(string_sv(&line), SV("{\"id\":\"g1.e\",\"turnNumber\":2,\"isDuringSearch\":false,\"moveInfos\":[],\"ownership\":[0.5]}"));
+    CHECK(info.answered && info.search && !info.profile);
+    // A human profile's answer; a report during a search is not the answer.
+    CHECK(katago_remote_join_answer(SV("{\"id\":\"g1.h3#t7\",\"isDuringSearch\":false,\"turnNumber\":0,\"policy\":[0.1],\"humanPolicy\":[0.2]}"), &line, &info));
+    CHECK_SV(string_sv(&line), SV("{\"id\":\"g1.h3\",\"turnNumber\":7,\"isDuringSearch\":false,\"policy\":[0.1],\"humanPolicy\":[0.2]}"));
+    CHECK(info.answered && !info.search && info.profile);
+    CHECK(katago_remote_join_answer(SV("{\"id\":\"g1.e#t2\",\"isDuringSearch\":true,\"turnNumber\":2,\"moveInfos\":[]}"), &line, &info) && !info.answered);
+    // The answer given here for a query that was stopped before it went out.
+    CHECK(katago_remote_join_answer(SV("{\"id\":\"g1.e#t5\",\"isDuringSearch\":false,\"noResults\":true,\"turnNumber\":5}"), &line, &info));
+    CHECK_SV(string_sv(&line), SV("{\"id\":\"g1.e\",\"turnNumber\":5,\"isDuringSearch\":false,\"noResults\":true}"));
+    // An id without the mark is left alone.
+    CHECK(katago_remote_join_answer(SV("{\"id\":\"one\",\"isDuringSearch\":false,\"turnNumber\":0}"), &line, &info));
+    CHECK_SV(string_sv(&line), SV("{\"id\":\"one\",\"isDuringSearch\":false,\"turnNumber\":0}"));
+    CHECK(!katago_remote_join_answer(SV("nonsense"), &line, &info));
+    string_free(&line);
+}
+
 // A secret field's text never reaches the clipboard.
 typedef struct Clip {
     String text;
@@ -275,12 +413,12 @@ static void test_one_at_a_time(void) {
     katago_json_wire_answered(&w, true, 112.0);
     CHECK(katago_json_wire_next(&w) == KATAGO_JSON_ANALYSIS);
 
-    // No answer: a wanted query is waited for two minutes, a dropped one ten seconds from when it was dropped.
+    // No answer: a wanted query is waited for 330 s, a dropped one 15 s from when it was dropped.
     katago_json_wire_sent(&w, KATAGO_JSON_ANALYSIS, 200.0);
-    CHECK(!katago_json_wire_overdue(&w, 319.0) && katago_json_wire_overdue(&w, 321.0));
+    CHECK(!katago_json_wire_overdue(&w, 529.0) && katago_json_wire_overdue(&w, 531.0));
     CHECK(katago_json_wire_drop(&w, 250.0));
-    CHECK(!katago_json_wire_overdue(&w, 259.0) && katago_json_wire_overdue(&w, 261.0));
-    katago_json_wire_answered(&w, true, 261.0);
+    CHECK(!katago_json_wire_overdue(&w, 264.0) && katago_json_wire_overdue(&w, 266.0));
+    katago_json_wire_answered(&w, true, 266.0);
     CHECK(!katago_json_wire_overdue(&w, 999.0));   // nothing is out
     CHECK(!katago_json_wire_drop(&w, 999.0));
 }
@@ -317,5 +455,7 @@ void register_remote_tests(void) {
     test_register("remote/engine_answer", test_json_engine_answer);
     test_register("remote/game_query", test_remote_game_query);
     test_register("remote/one_at_a_time", test_one_at_a_time);
+    test_register("remote/pacer", test_remote_pacer);
+    test_register("remote/split_join", test_remote_split_join);
     test_register("remote/masked_edit", test_masked_edit);
 }

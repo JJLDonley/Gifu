@@ -180,6 +180,7 @@ typedef struct App {
     GameNode *review_job_end;
     u64 review_job_key;
     bool review_paused_engine;         // the live engine was stopped to free the GPU for it
+    bool review_job_remote;            // it runs on the remote KataGo
     GameReview review;                 // the active line's review (valid = there is one), read from the game itself
     u64 review_key;                    // the game it was looked up for...
     bool review_key_valid;

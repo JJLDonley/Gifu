@@ -826,3 +826,10 @@ void os_stdio_plain(void) {
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
 }
+
+bool os_set_env(const char *name, StringView value) {
+    String text = string_from(value);
+    bool ok = _putenv_s(name, text.len ? string_cstr(&text) : "") == 0;   // an empty value removes the variable
+    string_free(&text);
+    return ok;
+}

@@ -8,6 +8,7 @@
 #include "engine/gtp_engine.h"
 #include "engine/katago_engine.h"
 
+#include <stdio.h>
 #include <string.h>
 
 String path_vars_expand(const PathVars *vars, StringView text) {
@@ -314,7 +315,6 @@ static Engine *create_katago_gtp(const EngineProfile *p, StringView human_profil
 }
 
 // KataGo on another machine (engine/katago_remote.h): this program again, as the helper that holds the connection.
-static const StringView REMOTE_ARGS[] = { { "--remote-katago", 15 } };
 
 static bool remote_address(const KataGoTuning *tuning, String *error) {
     if (tuning && tuning->remote_url.len) return true;
@@ -325,9 +325,12 @@ static bool remote_address(const KataGoTuning *tuning, String *error) {
 static Engine *create_katago_remote(const EngineProfile *p, StringView human_profile, const KataGoTuning *tuning, String *error) {
     UNUSED(human_profile);
     if (!remote_address(tuning, error)) return NULL;
+    char open[16];
+    snprintf(open, sizeof(open), "%d", MAX(tuning->remote_open, 1));
+    StringView args[] = { SV("--remote-katago"), sv(open) };
     KataGoJsonSettings s = {
         .name = string_sv(&p->name),
-        .process = { string_sv(&p->program), REMOTE_ARGS, countof(REMOTE_ARGS), SV_NULL, NULL, 0 },
+        .process = { string_sv(&p->program), args, countof(args), SV_NULL, NULL, 0 },
         .first_line = tuning->remote_url,
         .remote = true,
         .max_visits = tuning->remote_max_visits,
@@ -378,6 +381,7 @@ BatchAnalyzer *batch_analyzer_create(const EngineProfile *profile, const KataGoT
         if (!remote_address(tuning, error)) return NULL;
         KataGoAnalyzerSettings remote = {
             .program = string_sv(&profile->program), .remote_url = tuning->remote_url, .remote_max_visits = tuning->remote_max_visits,
+            .remote_open = tuning->remote_open,
         };
         return katago_analyzer_create(&remote, error);
     }

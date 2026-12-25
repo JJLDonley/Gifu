@@ -230,7 +230,7 @@ void katago_json_wire_answered(KataGoJsonWire *w, bool last, f64 now) {
 }
 
 bool katago_json_wire_overdue(const KataGoJsonWire *w, f64 now) {
-    return w->out != KATAGO_JSON_NONE && now - w->heard > (w->stale ? 10.0 : 120.0);
+    return w->out != KATAGO_JSON_NONE && now - w->heard > (w->stale ? 15.0 : 330.0);
 }
 
 // The query that is out is not wanted any more: asked to stop, and waited for.
@@ -262,7 +262,8 @@ static void launch(KataGoJsonEngine *k) {
         query.max_visits = MIN(200, k->max_visits);
         position = k->score_position;
     } else {
-        query.max_visits = k->max_visits, query.report_every = every, query.ownership = k->request.include_ownership;
+        query.max_visits = k->request.max_visits > 0 ? MIN(k->request.max_visits, k->max_visits) : k->max_visits;
+        query.report_every = every, query.ownership = k->request.include_ownership;
         query.region = k->request.region;
         memcpy(k->out_position, k->position, sizeof(PositionSpec));
         position = k->out_position;
@@ -420,6 +421,7 @@ static bool on_answer(KataGoJsonEngine *k, StringView line, EngineEvent *out) {
                     out->move = move;
                     out->position_id = k->move.position_id;
                 } else {
+                    k->snapshot.done = !during;
                     *out = (EngineEvent){ .kind = ENGINE_EVENT_ANALYSIS, .status = k->status, .analysis = &k->snapshot };
                 }
                 event = true;
