@@ -96,7 +96,7 @@ static void setup_body(Ui *ui, void *user) {
         CLAY({ .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) }, .layoutDirection = CLAY_TOP_TO_BOTTOM,
                            .childGap = ui_u16(ui, 6), .padding = { 0, 0, ui_u16(ui, 6), 0 } } }) {
             Color color = st.failed ? c->danger : c->text;
-            ui_label(ui, sv(st.failed ? st.error : st.label), FONT_UI_BOLD, 13, color);
+            ui_label_rows(ui, sv(st.failed ? st.error : st.label), FONT_UI_BOLD, 13, color, ui_modal_inner(ui));
             if (running) {
                 f32 fraction = st.total > 0 ? (f32)((f64)st.done / (f64)st.total) : 0.0f;
                 f32 shown = anim_towards(&ui->anim, 0x5E7u, fraction, 10.0f, fraction);

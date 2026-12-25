@@ -55,16 +55,17 @@ static StringView plain_line(Ui *ui, StringView line) {
 static void notes(Ui *ui, StringView text) {
     const ThemeColors *c = &ui->theme->colors;
     StringView rest = text;
+    f32 width = ui_modal_inner(ui) - ui_px(ui, 16);   // less the scrollbar of the notes
     while (rest.len) {
         StringView line = plain_line(ui, sv_trim(sv_chop_char(&rest, '\n')));
         if (!line.len) continue;
         if (line.data[0] == '#') {
             while (line.len && line.data[0] == '#') line = sv_drop(line, 1);
-            ui_label(ui, sv_trim(line), FONT_UI_BOLD, 13, c->text);
+            ui_label_rows(ui, sv_trim(line), FONT_UI_BOLD, 13, c->text, width);
         } else if (sv_starts_with(line, SV("- ")) || sv_starts_with(line, SV("* "))) {
-            ui_label(ui, arena_format(&ui->frame, "•  " SV_FMT, SV_ARG(sv_trim(sv_drop(line, 2)))), FONT_UI, 13, c->text);
+            ui_label_rows(ui, arena_format(&ui->frame, "•  " SV_FMT, SV_ARG(sv_trim(sv_drop(line, 2)))), FONT_UI, 13, c->text, width);
         } else {
-            ui_label(ui, line, FONT_UI, 13, c->text);
+            ui_label_rows(ui, line, FONT_UI, 13, c->text, width);
         }
     }
 }
@@ -125,7 +126,7 @@ static void update_body(Ui *ui, void *user) {
             StringView available = tr(ui, "update.available", "New version:");
             ui_label(ui, arena_format(&ui->frame, SV_FMT " %s", SV_ARG(available), string_cstr(&st->version)), FONT_UI_BOLD, 14, c->text);
         } break;
-        case UPDATER_FAILED: ui_label(ui, string_sv(&st->error), FONT_UI_BOLD, 13, c->danger); break;
+        case UPDATER_FAILED: ui_label_rows(ui, string_sv(&st->error), FONT_UI_BOLD, 13, c->danger, ui_modal_inner(ui)); break;
         default: break;
     }
 

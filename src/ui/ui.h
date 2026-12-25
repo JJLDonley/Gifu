@@ -315,6 +315,14 @@ void ui_label(Ui *ui, StringView text, FontRole role, f32 size, Color color);
 // not fit ends in "…" (or starts with it: elide_left, for paths). Use it wherever a
 // label sits in a box of limited width (dropdowns, rows, tabs).
 void ui_label_fit(Ui *ui, StringView text, FontRole role, f32 size, Color color, bool elide_left);
+// Text that Gifu did not write and that may hold a piece with no space in it (a file path, a command, a line an
+// engine printed, an address): as rows no wider than `width` pixels, broken at a space where a row has one in
+// its second half and inside the piece where it has none. ui_label leaves the breaking to the layout, which
+// breaks only at spaces: a piece wider than its box then makes the box, and the pop-up around it, wider, and
+// what stands at the right (buttons) leaves the window.
+void ui_label_rows(Ui *ui, StringView text, FontRole role, f32 size, Color color, f32 width);
+// The width a pop-up's body gives its content (ui_modal_shell), in pixels.
+f32 ui_modal_inner(const Ui *ui);
 void ui_stone_dot(Ui *ui, Stone color);   // small stone marker (panels.c)
 void deep_report_dialog(Ui *ui);          // deep_report.c
 // A game review being made: "Reviewing 87 / 194 · 2:13", then its last steps by name (empty when none is). review_report.c

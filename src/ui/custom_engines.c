@@ -138,7 +138,7 @@ static void field(Ui *ui, u32 index, StringView label, TextEdit *edit, StringVie
     const ThemeColors *c = &ui->theme->colors;
     CLAY({ .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = ui_u16(ui, 4) } }) {
         ui_label(ui, label, FONT_UI, 13, c->text);
-        if (checking(ui)) ui_label(ui, string_sv(&edit->text), FONT_MONO, 12, c->text_muted);   // being checked: as it was sent
+        if (checking(ui)) ui_label_rows(ui, string_sv(&edit->text), FONT_MONO, 12, c->text_muted, ui_modal_inner(ui));   // being checked: as it was sent
         else ui_text_input(ui, CLAY_IDI("CustomField", index), edit, 13, 1, placeholder);
         if (hint.len) ui_label(ui, hint, FONT_UI, 11, c->text_muted);
     }
@@ -217,7 +217,7 @@ static void custom_body(Ui *ui, void *user) {
         ui_label(ui, arena_format(&ui->frame, SV_FMT " (%.0f s)", SV_ARG(doing), GetTime() - ui->custom.check_started), FONT_UI_BOLD, 13, c->text);
         if (ui->custom.log[0]) ui_label_fit(ui, sv(ui->custom.log), FONT_MONO, 11, c->text_muted, false);
     } else if (ui->custom.message[0]) {
-        ui_label(ui, sv(ui->custom.message), FONT_UI_BOLD, 13, ui->custom.message_bad ? c->danger : c->text);
+        ui_label_rows(ui, sv(ui->custom.message), FONT_UI_BOLD, 13, ui->custom.message_bad ? c->danger : c->text, ui_modal_inner(ui));
     }
 }
 

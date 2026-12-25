@@ -659,8 +659,10 @@ void ui_modal_shell(Ui *ui, StringView title, f32 width, ModalSection body, Moda
                 if (ui_button(ui, CLAY_ID("ModalClose"), SV("@close"), BUTTON_GHOST, false, true)) ui_close_dialog(ui);
             }
             // Body (scrolls).
+            // (Of the dialog's width whatever is in it: content wider than the dialog must not widen the body,
+            // which would move what stands at its right edge out of the dialog.)
             CLAY({ .id = CLAY_ID("ModalBody"),
-                   .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) }, .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                   .layout = { .sizing = { CLAY_SIZING_FIXED(ui->modal_width), CLAY_SIZING_FIT(0) }, .layoutDirection = CLAY_TOP_TO_BOTTOM,
                                .padding = { ui_u16(ui, 20), ui_u16(ui, 20), ui_u16(ui, 12), ui_u16(ui, 20) },
                                .childGap = ui_u16(ui, 14) },
                    .clip = { .vertical = true, .childOffset = Clay_GetScrollOffset() } }) {

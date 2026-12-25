@@ -44,34 +44,62 @@ static Color kind_color(Ui *ui, ConsoleKind k) {
     }
 }
 
+// The width ui_button gives a text button (widgets.c).
+static f32 button_width(Ui *ui, StringView label) {
+    return 2.0f * (f32)ui_u16(ui, 10) + ceilf(font_measure(ui->fonts, FONT_UI_BOLD, (f32)ui_u16(ui, 14), label).x);
+}
+
+static void copy_lines(Ui *ui, u8 show) {
+    String all = { 0 };
+    for (i64 s = console_first_seq(); s <= console_last_seq(); ++s) {
+        ConsoleLine l;
+        if (!console_get(s, &l)) continue;
+        if (((show >> l.kind) & 1u) && !engine_echo(&l)) string_pushf(&all, "%8.2f  %-8s %s\n", l.time, l.source, string_cstr(&l.text));
+        string_free(&l.text);
+    }
+    SetClipboardText(string_cstr(&all));
+    string_free(&all);
+    app_set_status(ui->app, "Console copied");
+}
+
 static void console_body(Ui *ui, void *user) {
     UNUSED(user);
     const ThemeColors *c = &ui->theme->colors;
     u8 *show = &ui->console_show;
     console_set_capture_analysis(*show & (1u << CONSOLE_ANALYSIS));
-    // Filters and actions.
-    CLAY({ .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) }, .childGap = ui_u16(ui, 6),
-                       .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
-        for (i32 k = 0; k < CONSOLE_KIND_COUNT; ++k) {
-            bool on = (*show >> k) & 1u;
-            if (ui_button(ui, CLAY_IDI("ConsoleKind", (u32)k), kind_name(ui, (ConsoleKind)k), BUTTON_NORMAL, on, true))
-                *show ^= (u8)(1u << k);
-        }
-        CLAY({ .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) } } }) {}
-        if (ui_button(ui, CLAY_ID("ConsoleCopy"), app_tr(ui->app, "console.copy", "Copy"), BUTTON_NORMAL, false, true)) {
-            String all = { 0 };
-            for (i64 s = console_first_seq(); s <= console_last_seq(); ++s) {
-                ConsoleLine l;
-                if (!console_get(s, &l)) continue;
-                if (((*show >> l.kind) & 1u) && !engine_echo(&l))
-                    string_pushf(&all, "%8.2f  %-8s %s\n", l.time, l.source, string_cstr(&l.text));
-                string_free(&l.text);
+    // Filters and actions: the five kinds, then Copy and Clear at the right. In as many rows as the dialog's
+    // width needs (a small window, or large text), so that no button hangs outside it.
+    enum { BUTTONS = CONSOLE_KIND_COUNT + 2 };
+    StringView labels[BUTTONS];
+    i32 row_of[BUTTONS];
+    for (i32 k = 0; k < CONSOLE_KIND_COUNT; ++k) labels[k] = kind_name(ui, (ConsoleKind)k);
+    labels[CONSOLE_KIND_COUNT] = app_tr(ui->app, "console.copy", "Copy");
+    labels[CONSOLE_KIND_COUNT + 1] = app_tr(ui->app, "console.clear", "Clear");
+    f32 avail = ui_modal_inner(ui), gap = (f32)ui_u16(ui, 6), used = 0;
+    i32 rows = 1;
+    for (i32 b = 0; b < BUTTONS; ++b) {
+        f32 w = button_width(ui, labels[b]);
+        if (b == CONSOLE_KIND_COUNT) w += gap + button_width(ui, labels[b + 1]);   // Copy and Clear stay together
+        if (used > 0 && used + gap + w > avail && b != CONSOLE_KIND_COUNT + 1) rows++, used = 0;
+        used += (used > 0 ? gap : 0) + (b == CONSOLE_KIND_COUNT + 1 ? 0 : w);
+        row_of[b] = rows - 1;
+    }
+    for (i32 r = 0; r < rows; ++r) {
+        CLAY({ .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) }, .childGap = ui_u16(ui, 6),
+                           .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
+            for (i32 b = 0; b < BUTTONS; ++b) {
+                if (row_of[b] != r) continue;
+                if (b < CONSOLE_KIND_COUNT) {
+                    bool on = (*show >> b) & 1u;
+                    if (ui_button(ui, CLAY_IDI("ConsoleKind", (u32)b), labels[b], BUTTON_NORMAL, on, true)) *show ^= (u8)(1u << b);
+                } else if (b == CONSOLE_KIND_COUNT) {
+                    CLAY({ .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) } } }) {}   // Copy and Clear at the right
+                    if (ui_button(ui, CLAY_ID("ConsoleCopy"), labels[b], BUTTON_NORMAL, false, true)) copy_lines(ui, *show);
+                } else if (ui_button(ui, CLAY_ID("ConsoleClear"), labels[b], BUTTON_NORMAL, false, true)) {
+                    console_clear();
+                }
             }
-            SetClipboardText(string_cstr(&all));
-            string_free(&all);
-            app_set_status(ui->app, "Console copied");
         }
-        if (ui_button(ui, CLAY_ID("ConsoleClear"), app_tr(ui->app, "console.clear", "Clear"), BUTTON_NORMAL, false, true)) console_clear();
     }
     // The lines: the newest SHOWN_MAX that pass the filters, oldest first; follows the end unless scrolled up.
     i64 last = console_last_seq(), first = console_first_seq();
@@ -84,7 +112,11 @@ static void console_body(Ui *ui, void *user) {
         string_free(&l.text);
     }
     Clay_ElementId list = CLAY_ID("ConsoleLines");
-    f32 h = fmaxf(ui_px(ui, 200), (f32)GetScreenHeight() * 0.55f);
+    f32 row_width = avail - 2.0f * (f32)ui_u16(ui, 8) - ui_px(ui, 14);   // the list less its padding and its scrollbar
+    // As tall as leaves the rest of the dialog inside the window (the dialog is at most 0.88 of its height): the
+    // header, the button rows, the command line and the note below it, with their gaps, at the text scale.
+    f32 rest = ui_px(ui, 58 + 32 + 42 * (f32)rows + 46 + 46 + 56);
+    f32 h = CLAMP((f32)GetScreenHeight() * 0.88f - rest, ui_px(ui, 90), (f32)GetScreenHeight() * 0.55f);
     CLAY({ .id = list,
            .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(h) }, .layoutDirection = CLAY_TOP_TO_BOTTOM,
                        .padding = CLAY_PADDING_ALL(ui_u16(ui, 8)), .childGap = ui_u16(ui, 1) },
@@ -95,8 +127,9 @@ static void console_body(Ui *ui, void *user) {
         for (i32 i = n - 1; i >= 0; --i) {
             ConsoleLine l;
             if (!console_get(picked[i], &l)) continue;
+            // In rows that fit the list (ui_label_rows): a long file path or engine line has no space to break at.
             StringView text = arena_format(&ui->frame, "%7.2f  %-7s %s", l.time, l.source, string_cstr(&l.text));
-            ui_label(ui, text, FONT_MONO, 12, kind_color(ui, l.kind));
+            ui_label_rows(ui, text, FONT_MONO, 12, kind_color(ui, l.kind), row_width);
             string_free(&l.text);
         }
         ui_scrollbar(ui, list, 210);

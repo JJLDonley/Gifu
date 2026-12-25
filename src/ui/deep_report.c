@@ -1344,7 +1344,7 @@ static void profile_header(Ui *ui) {
             }
         }
     } else if (st.phase == PROFILE_FAILED) {
-        ui_label(ui, sv(st.error), FONT_UI, 12, c->danger);
+        ui_label_rows(ui, sv(st.error), FONT_UI, 12, c->danger, ui_modal_inner(ui));
     }
 }
 

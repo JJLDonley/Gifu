@@ -36,6 +36,68 @@ void ui_label(Ui *ui, StringView text, FontRole role, f32 size, Color color) {
     CLAY_TEXT(ui_str(ui, text), ui_text_style(ui, role, size, color));
 }
 
+static isize char_start(StringView s, isize i) {   // the start of the character that byte i is in
+    while (i > 0 && i < s.len && ((u8)s.data[i] & 0xC0) == 0x80) i--;
+    return i;
+}
+
+static isize char_after(StringView s, isize i) {   // the start of the character after the one at i
+    if (i < s.len) i++;
+    while (i < s.len && ((u8)s.data[i] & 0xC0) == 0x80) i++;
+    return i;
+}
+
+static void label_rows(Ui *ui, StringView text, FontRole role, f32 px, f32 cell, Clay_TextElementConfig *style, f32 width) {
+    while (text.len) {
+        StringView line = sv_chop_char(&text, '\n');
+        do {
+            isize take = line.len;
+            if (cell > 0) {
+                take = char_start(line, MIN(line.len, MAX((isize)(width / cell), 1)));
+            } else if (line.len > 1 && font_measure(ui->fonts, role, px, sv_take(line, MIN(line.len, 512))).x > width) {
+                // From a first guess by the average width: back while it is too wide, on while one more fits.
+                StringView head = sv_take(line, MIN(line.len, 512));
+                take = char_start(line, MAX((isize)((f32)head.len * width / font_measure(ui->fonts, role, px, head).x), 1));
+                while (take > 1 && font_measure(ui->fonts, role, px, sv_take(line, take)).x > width) take = char_start(line, take - 1);
+                for (isize next = char_after(line, take); next <= head.len && next > take; next = char_after(line, take)) {
+                    if (font_measure(ui->fonts, role, px, sv_take(line, next)).x > width) break;
+                    take = next;
+                }
+            }
+            if (take < 1) take = char_after(line, 0);
+            if (take < line.len) {   // at a space, when the row has one in its second half
+                isize space = take;
+                while (space > take / 2 && line.data[space] != ' ') space--;
+                if (space > 0 && line.data[space] == ' ') take = space;
+            }
+            CLAY_TEXT(ui_str(ui, sv_take(line, take)), style);
+            line = sv_drop(line, take);
+            if (line.len && line.data[0] == ' ') line = sv_drop(line, 1);
+        } while (line.len);
+    }
+}
+
+void ui_label_rows(Ui *ui, StringView text, FontRole role, f32 size, Color color, f32 width) {
+    f32 px = (f32)ui_u16(ui, size);
+    Clay_TextElementConfig *style = CLAY_TEXT_CONFIG({ .fontId = (u16)role, .fontSize = ui_u16(ui, size), .textColor = color_to_clay(color),
+                                                       .wrapMode = CLAY_TEXT_WRAP_NONE });
+    // The fixed-width font needs no measuring (a console holds thousands of lines): a character is one cell wide,
+    // or two for three bytes and more, so bytes are never fewer than cells.
+    f32 cell = role == FONT_MONO ? font_measure(ui->fonts, role, px, SV("M")).x : 0.0f;
+    width = fmaxf(width, px * 4.0f);
+    bool one = sv_find_char(text, '\n') < 0 &&
+               (cell > 0 ? (f32)text.len * cell <= width : text.len <= 512 && font_measure(ui->fonts, role, px, text).x <= width);
+    if (one) {   // (the usual case: one element, as ui_label makes)
+        CLAY_TEXT(ui_str(ui, text), style);
+        return;
+    }
+    CLAY({ .layout = { .layoutDirection = CLAY_TOP_TO_BOTTOM } }) {   // the rows one below the other, whatever they are in
+        label_rows(ui, text, role, px, cell, style, width);
+    }
+}
+
+f32 ui_modal_inner(const Ui *ui) { return ui->modal_width - 2.0f * (f32)ui_u16(ui, 20); }
+
 void ui_label_fit(Ui *ui, StringView text, FontRole role, f32 size, Color color, bool elide_left) {
     // A clipping box lets Clay give the text less than its full width; the renderer
     // then shortens what runs past the edge (clay_render.c).
