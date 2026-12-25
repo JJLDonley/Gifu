@@ -173,13 +173,16 @@ void game_report_compute(GameNode *const *line, isize count, GameReport *out) {
             stage_agree[phase][c] += share * 100.0f, st->agreement_moves++;
         }
         const NodeEval *before = &n->parent->eval;
+        // A best move: the engine's first choice, or a move as good (REPORT_BEST_LOSS points or less lost).
+        // The same rule as the game review's Best move %.
+        bool best = has_score && score_loss <= REPORT_BEST_LOSS, top3 = false;
         for (i32 k = 0; k < before->top_count && k < 3; ++k) {
             if (!point_eq(before->top[k], n->move.point)) continue;
-            if (k == 0) p->top1++, st->top1++;
-            p->top3++;
-            st->top3++;
+            best = best || k == 0, top3 = true;
             break;
         }
+        if (best) p->top1++, st->top1++;
+        if (best || top3) p->top3++, st->top3++;
         if (wr_loss > 0.0f) insert_worst(p->worst, p->worst_loss, &p->worst_count, n, wr_loss);
         f32 points = 0;
         if (game_node_score_loss(n, &points) && points > 0.0f) insert_worst(p->worst_points, p->worst_points_loss, &p->worst_points_count, n, points);

@@ -30,7 +30,7 @@ typedef enum ReviewArea {
 // One player's measures over one phase. A value that is not there is NAN. (Numbers the
 // pages print are f64: they are rounded for display exactly as the tool's own pages do.)
 typedef enum ReviewMeasure {
-    REVIEW_TOP1,             // share of moves that were KataGo's first choice, 0..1
+    REVIEW_TOP1,             // share of best moves (KataGo's first choice, or 0.1 point or less lost), 0..1
     REVIEW_ACCURACY,         // 0..100
     REVIEW_MATCH,            // % of moves with 20 %+ of the best move's visits
     REVIEW_MEAN_LOSS,        // points lost per move

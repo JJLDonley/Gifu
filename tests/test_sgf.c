@@ -206,6 +206,36 @@ static void test_eval_persistence_and_report(void) {
     game_tree_free(t);
 }
 
+// Best move: the engine's first choice, or a move losing 0.1 point or less (the game review's rule).
+static void test_report_best_move_rule(void) {
+    GameTree *t = game_tree_new(19, 19, 7.5);
+    Point d4 = { 3, 15 }, q16 = { 15, 3 }, c3 = { 2, 16 }, q4 = { 15, 15 }, k10 = { 9, 9 };
+    game_tree_play(t, (Move){ STONE_BLACK, d4 });    // the second choice, 0.05 point lost: a best move
+    game_tree_play(t, (Move){ STONE_WHITE, c3 });    // not a candidate, 0.1 point lost: a best move
+    game_tree_play(t, (Move){ STONE_BLACK, k10 });   // not a candidate, 0.5 point lost: not one
+    game_tree_play(t, (Move){ STONE_WHITE, q4 });    // the third choice, 0.4 point lost: top three only
+    GameNode *n0 = t->root, *n1 = n0->first_child, *n2 = n1->first_child, *n3 = n2->first_child, *n4 = n3->first_child;
+    NodeEval e0 = { true, 0.50f, 1.00f, 100, 2, { q16, d4 } };
+    NodeEval e1 = { true, 0.50f, 0.95f, 100, 1, { q16 } };
+    NodeEval e2 = { true, 0.50f, 1.05f, 100, 1, { q16 } };
+    NodeEval e3 = { true, 0.49f, 0.55f, 100, 3, { q16, d4, q4 } };
+    NodeEval e4 = { true, 0.50f, 0.95f, 100, 0, { { 0 } } };
+    game_node_store_eval(t, n0, &e0), game_node_store_eval(t, n1, &e1), game_node_store_eval(t, n2, &e2);
+    game_node_store_eval(t, n3, &e3), game_node_store_eval(t, n4, &e4);
+    GameNode *line[8];
+    game_tree_to_end(t);
+    isize n = game_tree_active_line(t, line, 8);
+    GameReport report;
+    game_report_compute(line, n, &report);
+    CHECK_EQ(report.player[STONE_BLACK].moves, 2);
+    CHECK_EQ(report.player[STONE_BLACK].top1, 1);
+    CHECK_EQ(report.player[STONE_BLACK].top3, 1);
+    CHECK_EQ(report.player[STONE_WHITE].moves, 2);
+    CHECK_EQ(report.player[STONE_WHITE].top1, 1);
+    CHECK_EQ(report.player[STONE_WHITE].top3, 2);
+    game_tree_free(t);
+}
+
 // KataGo's and Leela's evaluations of a position are kept apart (CGE[] / CGL[]):
 // neither replaces the other, a deeper one of the same engine wins, and the tree
 // shows one engine's at a time. Leela's have no score.
@@ -412,5 +442,6 @@ void register_sgf_tests(void) {
     test_register("sgf/setup_handicap", test_setup_and_handicap);
     test_register("sgf/compressed_points", test_compressed_points);
     test_register("sgf/errors", test_errors);
+    test_register("report/best_move_rule", test_report_best_move_rule);
     test_register("tree/play_variations", test_play_and_variations);
 }

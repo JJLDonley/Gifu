@@ -65,7 +65,7 @@ typedef struct StageReport {
 
 typedef struct PlayerReport {
     i32 moves;            // moves with a known loss
-    i32 top1, top3;       // moves matching the engine's best / top three
+    i32 top1, top3;       // best moves (first choice, or REPORT_BEST_LOSS points or less lost) / those and the top three
     i32 match_moves;      // moves with candidate visits known (Hawk Eye's "analysed")
     i32 matches;          // of those, moves matching the AI (MatchRule)
     i32 mistakes;         // win-rate loss > 5%
@@ -97,4 +97,6 @@ typedef struct GameReport {
 
 // Computes the report over `line` (root..end, e.g. game_tree_active_line).
 void game_report_compute(GameNode *const *line, isize count, GameReport *out);
+#define REPORT_BEST_LOSS 0.1f   // points: a move losing this little is a best move, first choice or not
+
 static inline f32 player_accuracy(const PlayerReport *p) { return p->moves ? (f32)p->top1 / (f32)p->moves : 0.0f; }
