@@ -39,6 +39,8 @@ typedef struct WindowHost {
     String ui;                 // ... and what the app's interface is doing
     bool ui_sent;
     String tell;               // a word for the pop-up, not sent yet
+    u32 profile_sent;          // the profile's build it has, plus one (0: none)
+    String building;           // ... and how a build goes
     f64 extra_time;
 } WindowHost;
 
@@ -70,6 +72,7 @@ static void host_free(App *app, WindowHost *host, StringView farewell) {
     string_free(&host->updates);
     string_free(&host->ui);
     string_free(&host->tell);
+    string_free(&host->building);
     free(host);
 }
 
@@ -196,6 +199,14 @@ static void host_call(App *app, StringView name, StringView args) {
         app_updates_skip(app);
     } else if (sv_eq(name, SV("update_restart"))) {
         app_updates_restart(app);
+    } else if (sv_eq(name, SV("profile_build"))) {
+        app_profile_build(app);
+    } else if (sv_eq(name, SV("profile_cancel"))) {
+        app_profile_cancel(app);
+    } else if (sv_eq(name, SV("profile_open"))) {
+        String path = { 0 };
+        if (window_field_read(&args, &path)) app_profile_open_game(app, string_sv(&path));
+        string_free(&path);
     } else if (sv_eq(name, SV("console_send"))) {
         if (!engine_send_command(app->main.engine, args)) app_set_status(app, "The engine does not take typed commands (or none is running)");
     } else if (sv_eq(name, SV("console_capture"))) {
@@ -234,7 +245,7 @@ static void host_receive(App *app, WindowHost *h, StringView text) {
         string_clear(&h->config);     // sent back with that number, also when nothing came of the change
     } else if (sv_eq(word, SV("call"))) {
         // A pop-up's own calls carry its window's name in front ("setup_start"): no other window makes them.
-        static const char *const OWN[][2] = { { "update", "update" }, { "setup", "setup" }, { "custom", "settings" } };   // the calls' first word, the window
+        static const char *const OWN[][2] = { { "update", "update" }, { "setup", "setup" }, { "custom", "settings" }, { "profile", "profile" } };   // the calls' first word, the window
         StringView name = sv_chop_token(&text);
         for (isize i = 0; i < countof(OWN); ++i) {
             StringView own = sv(OWN[i][0]);
@@ -352,10 +363,26 @@ void window_host_update(App *app) {
         }
         // The releases and an update's progress, and what the interface is doing: when they changed (looked at
         // four times a second).
-        if ((h->kind->updates || h->kind->ui) && now - h->extra_time >= 0.25) {
+        if ((h->kind->updates || h->kind->ui || h->kind->profile) && now - h->extra_time >= 0.25) {
             h->extra_time = now;
             String text = { 0 };
-            if (h->kind->updates) {
+            if (h->kind->profile) {   // the profile when it was built anew, then whether there is one and how a build goes
+                if (app->profile_ready && h->profile_sent != app->profile_revision + 1) {
+                    window_profile_write(&app->profile, &text);
+                    host_send(h, "profile", string_sv(&text), false);
+                    h->profile_sent = app->profile_revision + 1;
+                    string_clear(&text);
+                }
+                ProfileStatus st = app_profile_status(app);
+                string_pushf(&text, "%d %d %d %d", app->profile_ready, (i32)st.phase, st.done, st.total);
+                window_field_write(&text, sv(st.current));
+                window_field_write(&text, sv(st.error));
+                if (!sv_eq(string_sv(&text), string_sv(&h->building))) {
+                    host_send(h, "building", string_sv(&text), false);
+                    string_clear(&h->building);
+                    string_push(&h->building, string_sv(&text));
+                }
+            } else if (h->kind->updates) {
                 updates_write(&app->update, &text);
                 if (!sv_eq(string_sv(&text), string_sv(&h->updates))) {
                     host_send(h, "updates", string_sv(&text), false);
@@ -405,6 +432,8 @@ static struct {
     bool ended;          // the app's end of the link is closed
     Thread thread;
     WindowState state;
+    ProfileStatus profile_status;   // how the app's profile build goes
+    bool profile_have;              // the profile itself has come
     App *app;
     const WindowKind *kind;
     String config;       // the settings as last sent or received: a difference is the window's own change
@@ -505,6 +534,8 @@ void window_client_goto(App *app, const GameNode *node) {
     string_free(&path);
 }
 
+ProfileStatus window_client_profile_status(void) { return g_client.profile_status; }
+
 bool window_client_call(App *app, const char *name, StringView args) {
     if (!app->options.window.len) return false;
     client_send_settings(app);
@@ -525,6 +556,27 @@ static void client_apply(App *app, StringView text) {
     } else if (sv_eq(word, SV("state"))) {
         WindowState s;
         if (window_state_parse(text, &s)) g_client.state = s;
+    } else if (sv_eq(word, SV("profile"))) {
+        ProfileData data;
+        if (window_profile_parse(text, &data)) {
+            profile_data_free(&app->profile);
+            app->profile = data;
+            g_client.profile_have = true;
+        }
+    } else if (sv_eq(word, SV("building"))) {   // READY PHASE DONE TOTAL, the game being worked on, the error
+        i64 ready = 0, phase = 0, done = 0, total = 0;
+        String current = { 0 }, error = { 0 };
+        if (sv_parse_i64(sv_chop_token(&text), &ready) && sv_parse_i64(sv_chop_token(&text), &phase) && sv_parse_i64(sv_chop_token(&text), &done) &&
+            sv_parse_i64(sv_chop_token(&text), &total) && window_field_read(&text, &current) && window_field_read(&text, &error) &&
+            phase >= PROFILE_IDLE && phase <= PROFILE_FAILED) {
+            ProfileStatus st = { .phase = (ProfilePhase)phase, .done = (i32)done, .total = (i32)total };
+            snprintf(st.current, sizeof(st.current), "%s", string_cstr(&current));
+            snprintf(st.error, sizeof(st.error), "%s", string_cstr(&error));
+            g_client.profile_status = st;
+            app->profile_ready = ready != 0 && g_client.profile_have;
+        }
+        string_free(&current);
+        string_free(&error);
     } else if (sv_eq(word, SV("updates"))) {
         UpdaterStatus s;
         if (updates_parse(text, &s)) {

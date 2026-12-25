@@ -209,6 +209,7 @@ typedef struct App {
     struct ProfileBuilder *profile_builder;
     ProfileData profile;
     bool profile_ready;
+    u32 profile_revision;              // counts the builds taken (the profile's own window is sent each: app/window_link.h)
     bool profile_paused_engine;        // the live engine was stopped to free the GPU             // a widget needs KataGo's ownership map (territory, confidence)                // the user asked: show the result even if up to date
     bool update_dialog_request;        // the UI opens the update dialog
 
@@ -346,6 +347,7 @@ void app_edit_register_commands(App *app);
 // Profile: (re)builds it in the background from config profile.folder / profile.names.
 void app_profile_build(App *app);
 void app_profile_cancel(App *app);
+void app_profile_open_game(App *app, StringView path);   // one of the profile's games, into the app
 ProfileStatus app_profile_status(const App *app);   // PROFILE_IDLE when no build has run
 void app_update_profile_now(App *app);              // takes a finished build (app_update does it each frame)
 

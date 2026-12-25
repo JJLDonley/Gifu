@@ -114,7 +114,45 @@ static void test_settings_changed(void) {
     string_free(&out);
 }
 
+// The user's profile goes to its window as a line: the totals, and each game with any text in its names.
+static void test_profile(void) {
+    ProfileData a = { 0 }, b = { 0 };
+    a.skipped = 3;
+    a.totals.games[STONE_BLACK] = 2, a.totals.wins[STONE_BLACK] = 1, a.totals.losses[STONE_WHITE] = 4;
+    a.totals.report.player[STONE_BLACK].moves = 120, a.totals.report.player[STONE_BLACK].accuracy = 61.5f;
+    a.totals.report.player[STONE_WHITE].worst[0] = (GameNode *)&a, a.totals.report.player[STONE_WHITE].worst_count = 1;   // (never sent on)
+    ProfileGame g1 = { string_from(SV("C:\\Go games\\2026 12 01 vs 柯潔.sgf")), string_from(SV("2026-12-01")), string_from(SV("柯潔 9p")), STONE_WHITE,
+                       PROFILE_RESULT_LOSS, 58.25f, 97 };
+    ProfileGame g2 = { string_from(SV("/home/me/games/a b.sgf")), { 0 }, string_from(SV("someone")), STONE_BLACK, PROFILE_RESULT_WIN, 71.0f, 110 };
+    vec_push(&a.games, g1);
+    vec_push(&a.games, g2);
+    String line = { 0 };
+    window_profile_write(&a, &line);
+    CHECK(sv_find_char(string_sv(&line), '\n') < 0);
+    CHECK(window_profile_parse(string_sv(&line), &b));
+    CHECK(b.skipped == 3 && b.games.len == 2);
+    CHECK(b.totals.games[STONE_BLACK] == 2 && b.totals.wins[STONE_BLACK] == 1 && b.totals.losses[STONE_WHITE] == 4);
+    CHECK(b.totals.report.player[STONE_BLACK].moves == 120 && b.totals.report.player[STONE_BLACK].accuracy == 61.5f);
+    CHECK(b.totals.report.player[STONE_WHITE].worst[0] == NULL && b.totals.report.player[STONE_WHITE].worst_count == 0);
+    if (b.games.len == 2) {
+        CHECK_SV(string_sv(&b.games.items[0].path), string_sv(&g1.path));
+        CHECK_SV(string_sv(&b.games.items[0].opponent), SV("柯潔 9p"));
+        CHECK(b.games.items[0].color == STONE_WHITE && b.games.items[0].result == PROFILE_RESULT_LOSS && b.games.items[0].moves == 97);
+        CHECK(b.games.items[0].accuracy > 58.24f && b.games.items[0].accuracy < 58.26f);
+        CHECK(b.games.items[1].date.len == 0 && b.games.items[1].color == STONE_BLACK);
+    }
+    profile_data_free(&b);
+    // A line cut short, and totals of another size (another version's window): not read.
+    CHECK(!window_profile_parse(sv_take(string_sv(&line), line.len - 12), &b));
+    String other = string_from(SV("8 0 0 AAAAAAAAAAA="));
+    CHECK(!window_profile_parse(string_sv(&other), &b));
+    string_free(&other);
+    string_free(&line);
+    profile_data_free(&a);
+}
+
 void register_window_link_tests(void) {
+    test_register("window_link/profile", test_profile);
     test_register("window_link/settings_changed", test_settings_changed);
     test_register("window_link/paths", test_paths);
     test_register("window_link/state", test_state);

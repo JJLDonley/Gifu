@@ -1474,6 +1474,7 @@ static void opponent_update(App *app) {
 // ---- Profile ---------------------------------------------------------------------------------
 
 void app_profile_build(App *app) {
+    if (window_client_call(app, "profile_build", SV(""))) return;   // a window of its own asks the app
     if (app->profile_builder) return;   // already building
     if (!app->config.profile_names.len || !app->config.profile_folder.len) {
         app_set_status(app, "Profile: set your player names and games folder in Settings -> Profile");
@@ -1493,11 +1494,28 @@ void app_profile_build(App *app) {
     string_free(&cache);
 }
 
+void app_profile_open_game(App *app, StringView path) {
+    String field = { 0 };
+    window_field_write(&field, path);
+    bool asked = window_client_call(app, "profile_open", sv_trim(string_sv(&field)));
+    string_free(&field);
+    if (asked) return;
+    vec_foreach(ProfileGame, g, &app->profile.games) {   // (a file of the profile, no other)
+        if (!sv_eq(string_sv(&g->path), path)) continue;
+        String copy = string_from(path);
+        app_open_sgf(app, string_sv(&copy));
+        string_free(&copy);
+        return;
+    }
+}
+
 void app_profile_cancel(App *app) {
+    if (window_client_call(app, "profile_cancel", SV(""))) return;
     if (app->profile_builder) profile_builder_cancel(app->profile_builder);
 }
 
 ProfileStatus app_profile_status(const App *app) {
+    if (app->options.window.len) return window_client_profile_status();
     if (!app->profile_builder) return (ProfileStatus){ .phase = app->profile_ready ? PROFILE_DONE : PROFILE_IDLE };
     return profile_builder_status(app->profile_builder);
 }
@@ -1511,6 +1529,7 @@ void app_update_profile_now(App *app) {
         profile_data_free(&app->profile);
         app->profile = data;
         app->profile_ready = true;
+        app->profile_revision++;
         app_set_status(app, "Profile: %td games added up", data.games.len);
     } else if (st.phase == PROFILE_FAILED) {
         app_set_status(app, "Profile: %s", st.error);

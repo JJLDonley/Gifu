@@ -19,6 +19,8 @@
 //     updates ...       the releases and an update's progress (WindowKind.updates)
 //     ui ...            what the app's interface is doing (WindowKind.ui)
 //     tell ...          a word for the pop-up, once ("tab 3": go to that tab)
+//     profile ...       the user's profile, when it was built anew (WindowKind.profile)
+//     building ...      whether there is a profile, and how a build goes
 //     quit              close
 //
 // N: the window numbers its changes, and the app sends with the settings the number of the last one it has
@@ -30,6 +32,7 @@
 
 #include "base/str.h"
 #include "core/game_tree.h"
+#include "app/profile_builder.h"
 
 typedef struct App App;
 
@@ -42,6 +45,7 @@ typedef struct WindowKind {
     bool console;                     // it shows the console: the app sends it the console's lines
     bool updates;                     // it shows the releases and an update's progress: the app sends them
     bool ui;                          // it shows what the app's interface is doing (a download, a check): WindowUi
+    bool profile;                     // it shows the user's profile: the app sends it, and how a build goes
 } WindowKind;
 
 const WindowKind *window_kind_find(StringView name);   // NULL: no such pop-up
@@ -70,6 +74,9 @@ bool window_command_allowed(StringView id);    // the commands a window may ask 
 // "key = value" line for each setting that differs.
 void window_settings_changed(StringView before, StringView now, String *out);
 // Any text as one word of a line: " " and the text in base64 ("-" for none) are appended; read back in order.
+// The user's profile as a line and back (the totals as they are in memory: the window is the same program).
+void window_profile_write(const ProfileData *profile, String *out);
+NODISCARD bool window_profile_parse(StringView text, ProfileData *out);   // `out` is filled anew (the caller frees what it held)
 void window_field_write(String *out, StringView value);
 NODISCARD bool window_field_read(StringView *line, String *value);   // `value` is replaced; false: no word left, or not one of these
 
@@ -90,5 +97,6 @@ void window_client_update(App *app);           // every frame: applies what the 
 void window_client_goto(App *app, const GameNode *node);
 // What a button of the pop-up does in the app: in a window's process the app is asked to do it (true: asked,
 // the caller does nothing itself); false in the app, which does it.
+ProfileStatus window_client_profile_status(void);   // in a window's process: how the app's build goes
 bool window_client_call(App *app, const char *name, StringView args);
 void window_client_keymap(App *app, StringView changed);   // (app.c) the changed keys the app sent

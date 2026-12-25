@@ -123,7 +123,7 @@ static void cmd_zoom_out(void *c) {
 static const struct { UiDialog dialog; const char *window; } DIALOG_WINDOWS[] = {
     { UI_DIALOG_REPORT, "report" }, { UI_DIALOG_SETTINGS, "settings" }, { UI_DIALOG_NEW_GAME, "new_game" },
     { UI_DIALOG_GAME_INFO, "game_info" }, { UI_DIALOG_KOMI, "komi" }, { UI_DIALOG_CONSOLE, "console" },
-    { UI_DIALOG_UPDATE, "update" }, { UI_DIALOG_SETUP, "setup" },
+    { UI_DIALOG_UPDATE, "update" }, { UI_DIALOG_SETUP, "setup" }, { UI_DIALOG_PROFILE, "profile" },
 };
 static StringView dialog_window(UiDialog dialog) {
     for (isize i = 0; i < countof(DIALOG_WINDOWS); ++i) {
@@ -177,7 +177,7 @@ static void cmd_deep_report(void *c) { open_dialog(UI(c), UI_DIALOG_REPORT); }
 static void cmd_profile(void *c) {
     open_dialog(UI(c), UI_DIALOG_PROFILE);
     App *app = UI(c)->app;   // first look: build it (cached games load at once)
-    if (UI(c)->dialog == UI_DIALOG_PROFILE && !app->profile_ready && app->config.profile_names.len && app->config.profile_folder.len) {
+    if (dialog_shown(UI(c), UI_DIALOG_PROFILE) && !app->profile_ready && app->config.profile_names.len && app->config.profile_folder.len) {
         app_profile_build(app);
     }
 }

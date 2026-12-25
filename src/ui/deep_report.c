@@ -1480,8 +1480,8 @@ void profile_dialog_body(Ui *ui, void *user) {
                     }
                     if (ui_clicked(ui, row, true)) {
                         String path = string_from(string_sv(&g->path));
-                        ui_close_dialog(ui);
-                        app_open_sgf(app, string_sv(&path));
+                        if (!app->options.window.len) ui_close_dialog(ui);   // (a window of its own stays beside the game)
+                        app_profile_open_game(app, string_sv(&path));
                         string_free(&path);
                         break;   // the list may be gone (not inside a CLAY body here)
                     }
