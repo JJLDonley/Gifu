@@ -16,6 +16,7 @@ typedef struct Config {
     f32 ui_scale;
     bool toolbar_labels;         // icons.kv names_setting buttons show their names instead of icons
     bool ui_scale_with_window;   // shrink / grow the interface with the window (around 1400x900)
+    bool popup_windows;          // pop-ups open as windows of their own (app/window_link.h), not inside the app's window
     String engine;         // engine profile id
     String engine2;
     String ai_engine;   // opponent engine profile id ("" = the analysis engine plays)
@@ -120,7 +121,8 @@ bool config_load(Config *config, String *error);
 NODISCARD bool config_save(const Config *config);
 // The settings as config.kv's text, and settings read from such text (any number of "key = value" lines):
 // how a window in a process of its own gets them and sends its changes back (app/window_link.h).
-void config_write_text(const Config *config, String *text);
+void config_write_text(const Config *config, String *text);   // as the settings file has them
+void config_write_all(const Config *config, String *text);    // and the settings that are not saved (a pop-up's fields)
 void config_apply_text(Config *config, StringView text);
 void config_free(Config *config);
 

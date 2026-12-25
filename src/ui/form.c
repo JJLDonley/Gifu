@@ -606,7 +606,38 @@ void ui_modal(Ui *ui, const Sexpr *form, f32 width, ModalSection footer, void *u
     ui_modal_shell(ui, title_of(ui, form), width, form_body, footer, (void *)form);
 }
 
+// The pop-up as the whole of a window of its own (app/window_link.h): the same body and footer, filling the
+// window. Its title, and what moves and closes it, are the window's.
+static void window_shell(Ui *ui, ModalSection body, ModalSection footer, void *user) {
+    const ThemeColors *c = &ui->theme->colors;
+    f32 sw = (f32)GetScreenWidth(), sh = (f32)GetScreenHeight();
+    ui->modal_width = sw;
+    CLAY({ .id = CLAY_ID("ModalDialog"),
+           .layout = { .sizing = { CLAY_SIZING_FIXED(sw), CLAY_SIZING_FIXED(sh) }, .layoutDirection = CLAY_TOP_TO_BOTTOM },
+           .backgroundColor = color_to_clay(c->surface) }) {
+        CLAY({ .id = CLAY_ID("ModalBody"),
+               .layout = { .sizing = { CLAY_SIZING_FIXED(sw), CLAY_SIZING_GROW(0) }, .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                           .padding = { ui_u16(ui, 20), ui_u16(ui, 20), ui_u16(ui, 14), ui_u16(ui, 20) }, .childGap = ui_u16(ui, 14) },
+               .clip = { .vertical = true, .childOffset = Clay_GetScrollOffset() } }) {
+            body(ui, user);
+            ui_scrollbar(ui, CLAY_ID("ModalBody"), 200);
+        }
+        if (footer) {
+            CLAY({ .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) }, .childGap = ui_u16(ui, 8),
+                               .padding = { ui_u16(ui, 20), ui_u16(ui, 20), ui_u16(ui, 12), ui_u16(ui, 14) },
+                               .childAlignment = { CLAY_ALIGN_X_RIGHT, CLAY_ALIGN_Y_CENTER } },
+                   .border = { .color = color_to_clay(c->border), .width = { .top = 1 } } }) {
+                footer(ui, user);
+            }
+        }
+    }
+}
+
 void ui_modal_shell(Ui *ui, StringView title, f32 width, ModalSection body, ModalSection footer, void *user) {
+    if (ui->app->options.window.len) {
+        window_shell(ui, body, footer, user);
+        return;
+    }
     const ThemeColors *c = &ui->theme->colors;
     const Theme *t = ui->theme;
     f32 sw = (f32)GetScreenWidth(), sh = (f32)GetScreenHeight();

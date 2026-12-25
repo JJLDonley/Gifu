@@ -10,9 +10,7 @@ void window_settings_changed(StringView before, StringView now, String *out) {
     while (now.len) {
         StringView line = sv_chop_line(&now), old = sv_chop_line(&before);   // the same settings in the same order
         if (sv_eq(line, old)) continue;
-        StringView rest = line;
-        StringView key = sv_trim(sv_chop_char(&rest, '='));
-        if (!window_setting_allowed(key)) continue;
+        if (!line.len || line.data[0] == '#') continue;
         string_push(out, line);
         string_push_char(out, '\n');
     }
@@ -50,23 +48,46 @@ GameNode *window_path_find(const GameTree *tree, StringView path) {
 }
 
 void window_state_write(const WindowState *s, String *out) {
-    string_pushf(out, "%d %lld %lld %d %d %.1f %d %d %d %d %d", s->analysing, (long long)s->done, (long long)s->total, s->reviewing, s->review_stage,
-                 s->review_seconds, s->review_profiling, s->ranking, s->rank_done, s->rank_total, s->can_analyze);
+    string_pushf(out, "%d %lld %lld %d %d %.1f %d %d %d %d %d %d", s->analysing, (long long)s->done, (long long)s->total, s->reviewing, s->review_stage,
+                 s->review_seconds, s->review_profiling, s->ranking, s->rank_done, s->rank_total, s->can_analyze, s->engine_pending);
 }
 
 bool window_state_parse(StringView text, WindowState *out) {
-    f64 v[11];
+    f64 v[12];
     for (i32 i = 0; i < (i32)countof(v); ++i) {
         if (!sv_parse_f64(sv_chop_token(&text), &v[i])) return false;
     }
     *out = (WindowState){ .analysing = v[0] != 0, .done = (i64)v[1], .total = (i64)v[2], .reviewing = v[3] != 0, .review_stage = (i32)v[4],
                           .review_seconds = v[5], .review_profiling = v[6] != 0, .ranking = v[7] != 0, .rank_done = (i32)v[8],
-                          .rank_total = (i32)v[9], .can_analyze = v[10] != 0 };
+                          .rank_total = (i32)v[9], .can_analyze = v[10] != 0, .engine_pending = v[11] != 0 };
     return true;
 }
 
-// Moving through the game and Analyze game: what the report's own buttons and the arrow keys do.
-bool window_command_allowed(StringView id) { return sv_starts_with(id, SV("nav.")) || sv_eq(id, SV("analysis.game")); }
+// What the pop-ups' own buttons and the arrow keys do: moving through the game, Analyze game, Start game,
+// the keys back to the defaults, and the pop-ups a pop-up opens (the app opens them). A key pressed in a
+// window runs nothing else in the app.
+bool window_command_allowed(StringView id) {
+    static const char *const ALLOWED[] = { "analysis.game", "game.new", "keymap.reset", "view.theme_editor", "view.layout_editor",
+                                           "analysis.profile", "help.check_updates", "engine.setup", "engine.custom" };
+    if (sv_starts_with(id, SV("nav."))) return true;
+    for (isize i = 0; i < countof(ALLOWED); ++i) {
+        if (sv_eq(id, sv(ALLOWED[i]))) return true;
+    }
+    return false;
+}
 
-// The report's own settings (its Edit button, the rank compared with).
-bool window_setting_allowed(StringView key) { return sv_starts_with(key, SV("report.")); }
+static const WindowKind KINDS[] = {
+    { "report", "report.deep_title", "Deep report", 1000, 860, true, false },
+    { "settings", "command.view.settings", "Settings", 640, 780, false, false },
+    { "new_game", "command.file.new", "New game", 560, 640, false, false },
+    { "game_info", "game_info.title", "Game info", 560, 600, false, false },
+    { "komi", "komi.title", "Komi", 400, 240, false, false },
+    { "console", "console.title", "Console", 1000, 640, false, true },
+};
+
+const WindowKind *window_kind_find(StringView name) {
+    for (isize i = 0; i < countof(KINDS); ++i) {
+        if (sv_eq(name, sv(KINDS[i].name))) return &KINDS[i];
+    }
+    return NULL;
+}

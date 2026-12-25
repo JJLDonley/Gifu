@@ -25,6 +25,7 @@ static const ConfigField FIELDS[] = {
     FLOAT("ui_scale", ui_scale, 1.0, 0.5, 3.0),
     BOOL("toolbar.labels", toolbar_labels, 0),
     BOOL("ui_scale_with_window", ui_scale_with_window, 1),
+    BOOL("popup_windows", popup_windows, 1),
     STR("engine", engine, ""),
     STR("engine2", engine2, ""),
     STR("ai.engine", ai_engine, ""),
@@ -222,7 +223,7 @@ static void migrate_json(Config *config) {
     string_free(&json_path_str);
 }
 
-static void apply_entries(Config *config, const KvFile *kv_file) {
+static void apply_entries(Config *config, const KvFile *kv_file, bool transient) {
     KvFile kv = *kv_file;
     vec_foreach(KvEntry, e, &kv.entries) {
         const ConfigField *f = config_field(e->key);
@@ -233,7 +234,7 @@ static void apply_entries(Config *config, const KvFile *kv_file) {
             if (kv_parse_bool(e->value, &on) && on) config->move_numbers = -1;
             continue;
         }
-        if (!f || f->transient) {
+        if (!f || (f->transient && !transient)) {   // (a setting that is not saved is none in the settings file)
             log_warn("%s:%d: unknown setting '" SV_FMT "'", string_cstr(&config->path), e->line, SV_ARG(e->key));
             continue;
         }
@@ -259,7 +260,7 @@ bool config_load(Config *config, String *error) {
         migrate_json(config);
         return true;
     }
-    apply_entries(config, &kv);
+    apply_entries(config, &kv, false);
     kv_free(&kv);
     return true;
 }
@@ -267,18 +268,18 @@ bool config_load(Config *config, String *error) {
 void config_apply_text(Config *config, StringView text) {
     KvFile kv = { 0 };
     kv_parse(&kv, text);
-    apply_entries(config, &kv);
+    apply_entries(config, &kv, true);   // (between the app and its windows: the pop-ups' unsaved fields too)
     kv_free(&kv);
 }
 
-void config_write_text(const Config *config, String *text) {
+static void write_text(const Config *config, String *text, bool transient) {
     String out = string_from(SV("# Gifu settings (written by the app; edit while it is closed).\n"
                                 "# Keymap, engines, layout and themes overrides live next to this file:\n"
                                 "# keymap.kv, engines.kv, layout.lisp, themes/*.theme\n"));
     StringView group = SV_NULL;
     for (isize i = 0; i < countof(FIELDS); ++i) {
         const ConfigField *f = &FIELDS[i];
-        if (f->transient) continue;
+        if (f->transient && !transient) continue;
         StringView key = sv(f->key);
         isize dot = sv_find_char(key, '.');
         StringView g = dot > 0 ? sv_take(key, dot) : SV("");
@@ -299,6 +300,9 @@ void config_write_text(const Config *config, String *text) {
     string_push(text, string_sv(&out));
     string_free(&out);
 }
+
+void config_write_text(const Config *config, String *text) { write_text(config, text, false); }
+void config_write_all(const Config *config, String *text) { write_text(config, text, true); }
 
 bool config_save(const Config *config) {
     String out = { 0 };

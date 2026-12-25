@@ -25,6 +25,10 @@ typedef struct ConsoleLine {
 } ConsoleLine;
 
 void console_add(ConsoleKind kind, StringView source, StringView text);
+// A console that shows another process's lines (the Console as a window of its own, app/window_link.h): with
+// mirroring on, console_add adds nothing, and console_put adds the lines that process sent, at their times.
+void console_set_mirror(bool on);
+void console_put(ConsoleKind kind, StringView source, StringView text, f64 time);
 // The newest line's sequence number (0 = none yet), and the oldest still kept.
 i64 console_last_seq(void);
 i64 console_first_seq(void);

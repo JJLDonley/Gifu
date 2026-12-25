@@ -66,7 +66,7 @@ static void console_body(Ui *ui, void *user) {
     UNUSED(user);
     const ThemeColors *c = &ui->theme->colors;
     u8 *show = &ui->console_show;
-    console_set_capture_analysis(*show & (1u << CONSOLE_ANALYSIS));
+    app_console_capture(ui->app, (*show & (1u << CONSOLE_ANALYSIS)) != 0);
     // Filters and actions: the five kinds, then Copy and Clear at the right. In as many rows as the dialog's
     // width needs (a small window, or large text), so that no button hangs outside it.
     enum { BUTTONS = CONSOLE_KIND_COUNT + 2 };
@@ -96,7 +96,7 @@ static void console_body(Ui *ui, void *user) {
                     CLAY({ .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) } } }) {}   // Copy and Clear at the right
                     if (ui_button(ui, CLAY_ID("ConsoleCopy"), labels[b], BUTTON_NORMAL, false, true)) copy_lines(ui, *show);
                 } else if (ui_button(ui, CLAY_ID("ConsoleClear"), labels[b], BUTTON_NORMAL, false, true)) {
-                    console_clear();
+                    app_console_clear(ui->app);
                 }
             }
         }
@@ -117,6 +117,9 @@ static void console_body(Ui *ui, void *user) {
     // header, the button rows, the command line and the note below it, with their gaps, at the text scale.
     f32 rest = ui_px(ui, 58 + 32 + 42 * (f32)rows + 46 + 46 + 56);
     f32 h = CLAMP((f32)GetScreenHeight() * 0.88f - rest, ui_px(ui, 90), (f32)GetScreenHeight() * 0.55f);
+    if (ui->app->options.window.len) {   // a window of its own (no header): the list takes what the rest leaves of it
+        h = fmaxf((f32)GetScreenHeight() - ui_px(ui, 116 + 42 * (f32)rows), ui_px(ui, 90));
+    }
     CLAY({ .id = list,
            .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(h) }, .layoutDirection = CLAY_TOP_TO_BOTTOM,
                        .padding = CLAY_PADDING_ALL(ui_u16(ui, 8)), .childGap = ui_u16(ui, 1) },
@@ -159,8 +162,7 @@ static void console_body(Ui *ui, void *user) {
                               ui->console_input.text.len > 0) || enter;
         StringView cmd = sv_trim(string_sv(&ui->console_input.text));
         if (send && cmd.len) {
-            if (engine_send_command(ui->app->main.engine, cmd)) text_edit_set(&ui->console_input, SV(""));
-            else app_set_status(ui->app, "The engine does not take typed commands (or none is running)");
+            if (app_console_send(ui->app, cmd)) text_edit_set(&ui->console_input, SV(""));
         }
     }
     ui_label(ui, app_tr(ui->app, "console.hint", "Commands that change the board (play, undo, clear_board) put the engine out of step with Gifu until the next move."),

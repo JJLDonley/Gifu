@@ -1030,8 +1030,8 @@ void layout_free(Ui *ui) {
 
 void layout_build(Ui *ui) {
     ui->pointer_over_menu = false;
-    if (ui->app->options.window.len) {   // a window of the app in a process of its own: that window and nothing else
-        deep_report_window(ui);
+    if (ui->app->options.window.len) {   // a pop-up as a window of its own (app/window_link.h): that pop-up and nothing else
+        ui_dialogs(ui);
         return;
     }
     // Hot reload: re-read the layout when its file changes (checked twice a second).

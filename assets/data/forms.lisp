@@ -26,6 +26,7 @@
     (number ui_scale :min 0.75 :max 2.0 :step 0.05 :format "%.2f×" :label settings.ui_scale :fallback "Interface scale")
     (bool toolbar.labels :label settings.toolbar_labels :fallback "Names instead of icons (analysis and play buttons)")
     (bool ui_scale_with_window :label settings.scale_with_window :fallback "Scale the interface with the window size")
+    (bool popup_windows :label settings.popup_windows :fallback "Open pop-ups as separate windows")
     (command view.theme_editor)
     (command view.layout_editor))
   (section settings.board :fallback Board

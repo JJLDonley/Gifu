@@ -1,5 +1,6 @@
 #include "base/console.h"
 
+#include <math.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
@@ -12,7 +13,7 @@ static struct {
     struct timespec start;
     bool started;
 } g = { .lock = ATOMIC_FLAG_INIT };
-static atomic_bool g_capture_analysis;
+static atomic_bool g_capture_analysis, g_mirror;
 
 static void lock(void) {
     while (atomic_flag_test_and_set_explicit(&g.lock, memory_order_acquire)) {}
@@ -26,17 +27,28 @@ static f64 now(void) {
     return (f64)(t.tv_sec - g.start.tv_sec) + (f64)(t.tv_nsec - g.start.tv_nsec) * 1e-9;
 }
 
-void console_add(ConsoleKind kind, StringView source, StringView text) {
-    if (kind == CONSOLE_ANALYSIS && !atomic_load(&g_capture_analysis)) return;
+static void add(ConsoleKind kind, StringView source, StringView text, f64 time) {
     String copy = string_from(text);   // allocated outside the lock
     lock();
     i64 seq = ++g.last;
     ConsoleLine *l = &g.lines[seq % CONSOLE_CAPACITY];
     String old = l->text;
-    *l = (ConsoleLine){ .seq = seq, .time = now(), .kind = kind, .text = copy };
+    *l = (ConsoleLine){ .seq = seq, .time = time >= 0 ? time : now(), .kind = kind, .text = copy };
     snprintf(l->source, sizeof(l->source), SV_FMT, SV_ARG(sv_take(source, (isize)sizeof(l->source) - 1)));
     unlock();
     string_free(&old);
+}
+
+void console_add(ConsoleKind kind, StringView source, StringView text) {
+    if (atomic_load(&g_mirror)) return;
+    if (kind == CONSOLE_ANALYSIS && !atomic_load(&g_capture_analysis)) return;
+    add(kind, source, text, -1.0);
+}
+
+void console_set_mirror(bool on) { atomic_store(&g_mirror, on); }
+
+void console_put(ConsoleKind kind, StringView source, StringView text, f64 time) {
+    if (kind >= 0 && kind < CONSOLE_KIND_COUNT) add(kind, source, text, fmax(time, 0.0));
 }
 
 i64 console_last_seq(void) {

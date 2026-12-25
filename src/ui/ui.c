@@ -119,15 +119,47 @@ static void cmd_zoom_out(void *c) {
     UI(c)->app->config.ui_scale = MAX(UI(c)->app->config.ui_scale - 0.1f, 0.5f);
     Clay_ResetMeasureTextCache();
 }
+// The pop-ups that open as a window of their own (app/window_link.h WindowKind), by their window's name.
+static const struct { UiDialog dialog; const char *window; } DIALOG_WINDOWS[] = {
+    { UI_DIALOG_REPORT, "report" }, { UI_DIALOG_SETTINGS, "settings" }, { UI_DIALOG_NEW_GAME, "new_game" },
+    { UI_DIALOG_GAME_INFO, "game_info" }, { UI_DIALOG_KOMI, "komi" }, { UI_DIALOG_CONSOLE, "console" },
+};
+static StringView dialog_window(UiDialog dialog) {
+    for (isize i = 0; i < countof(DIALOG_WINDOWS); ++i) {
+        if (DIALOG_WINDOWS[i].dialog == dialog) return sv(DIALOG_WINDOWS[i].window);
+    }
+    return SV("");
+}
+static UiDialog window_dialog(StringView window) {
+    for (isize i = 0; i < countof(DIALOG_WINDOWS); ++i) {
+        if (sv_eq(window, sv(DIALOG_WINDOWS[i].window))) return DIALOG_WINDOWS[i].dialog;
+    }
+    return UI_DIALOG_NONE;
+}
+// Open: inside the app's window, or as a window of its own.
+static bool dialog_shown(const Ui *ui, UiDialog dialog) {
+    StringView window = dialog_window(dialog);
+    return ui->dialog == dialog || (window.len && app_window_open(ui->app, window));
+}
 static void open_dialog(Ui *ui, UiDialog dialog) {
+    App *app = ui->app;
+    StringView window = dialog_window(dialog);
+    if (window.len && app_window_open(app, window)) {   // again closes it, as it does inside the app's window
+        app_window_close(app, window);
+        return;
+    }
+    // As a window of its own (Settings: "Open pop-ups as separate windows"), where that pop-up can be one. A run
+    // that saves a picture of the app's window and ends keeps its pop-ups in that picture.
+    bool pictured = app->options.screenshot.len && !app->options.window_screenshot.len;
+    if (window.len && app->config.popup_windows && !pictured && ui->dialog != dialog && app_window_show(app, window)) return;
     ui->dialog = ui->dialog == dialog ? UI_DIALOG_NONE : dialog;
     ui->focus_id = 0;
     anim_set(&ui->anim, CLAY_ID("ModalDialog").id, 0.0f);   // replay the open animation
 }
 static void cmd_settings(void *c) { open_dialog(UI(c), UI_DIALOG_SETTINGS); }
 static void cmd_console(void *c) { open_dialog(UI(c), UI_DIALOG_CONSOLE); UI(c)->console_follow = true; }
-static bool console_shown(const void *c) { return ((const Ui *)c)->dialog == UI_DIALOG_CONSOLE; }
-static bool settings_shown(const void *c) { return ((const Ui *)c)->dialog == UI_DIALOG_SETTINGS; }
+static bool console_shown(const void *c) { return dialog_shown((const Ui *)c, UI_DIALOG_CONSOLE); }
+static bool settings_shown(const void *c) { return dialog_shown((const Ui *)c, UI_DIALOG_SETTINGS); }
 static void cmd_new_game(void *c) { open_dialog(UI(c), UI_DIALOG_NEW_GAME); }
 static void cmd_theme_editor(void *c) { theme_editor_open(UI(c)); }
 static void cmd_layout_editor(void *c) { layout_editor_open(UI(c)); }
@@ -142,21 +174,14 @@ static void cmd_profile(void *c) {
     }
 }
 static bool profile_shown(const void *c) { return ((const Ui *)c)->dialog == UI_DIALOG_PROFILE; }
-static bool deep_report_shown(const void *c) { return ((const Ui *)c)->dialog == UI_DIALOG_REPORT; }
-// The report in a window of its own (a process of its own, app/window_link.h); again closes it.
-static void cmd_report_window(void *c) {
-    Ui *ui = UI(c);
-    if (ui->dialog == UI_DIALOG_REPORT) ui_close_dialog(ui);
-    app_report_window_toggle(ui->app);
-}
-static bool report_window_shown(const void *c) { return app_report_window_open(((const Ui *)c)->app); }
+static bool deep_report_shown(const void *c) { return dialog_shown((const Ui *)c, UI_DIALOG_REPORT); }
 static bool deep_report_allowed(const void *c) { return !app_eval_hidden(((const Ui *)c)->app); }
 static void cmd_game_info(void *c) {
-    if (UI(c)->dialog != UI_DIALOG_GAME_INFO) app_game_info_load(UI(c)->app);   // fresh copy of the SGF root
+    if (!dialog_shown(UI(c), UI_DIALOG_GAME_INFO)) app_game_info_load(UI(c)->app);   // fresh copy of the SGF root
     open_dialog(UI(c), UI_DIALOG_GAME_INFO);
 }
 static void cmd_komi(void *c) {
-    if (UI(c)->dialog != UI_DIALOG_KOMI) app_game_info_load(UI(c)->app);
+    if (!dialog_shown(UI(c), UI_DIALOG_KOMI)) app_game_info_load(UI(c)->app);
     open_dialog(UI(c), UI_DIALOG_KOMI);
 }
 static void cmd_setup(void *c) {
@@ -224,7 +249,6 @@ static void register_ui_commands(Ui *ui) {
         { "view.theme_editor", "Edit theme…", "Theme", cmd_theme_editor, NULL, theme_editor_shown, ui },
         { "view.layout_editor", "Customize layout…", "Layout", cmd_layout_editor, NULL, layout_editor_shown, ui },
         { "analysis.report", "Deep report", "Deep report", cmd_deep_report, deep_report_allowed, deep_report_shown, ui },
-        { "analysis.report_window", "Deep report in its own window", "Report window", cmd_report_window, deep_report_allowed, report_window_shown, ui },
         { "analysis.profile", "My profile…", "Profile", cmd_profile, NULL, profile_shown, ui },
         { "engine.setup", "Download engines…", "Setup", cmd_setup, NULL, NULL, ui },
         { "engine.custom", "Custom engines…", "Custom", cmd_custom_engines, NULL, NULL, ui },
@@ -380,6 +404,8 @@ bool ui_init(Ui *ui, App *app) {
     bool any_engine = false;
     vec_foreach(EngineProfile, p, &app->engine_profiles) any_engine |= engine_profile_available(p);
     if (!any_engine && !sv_eq(app->options.engine, SV("none")) && !app->options.window.len) ui->dialog = UI_DIALOG_SETUP;
+    if (app->options.window.len) ui->dialog = window_dialog(app->options.window);   // a pop-up's own window: that pop-up
+    ui->console_follow = true;
     return true;
 }
 
@@ -472,7 +498,9 @@ static void handle_chord(Ui *ui, KeyChord chord, bool first) {
         if (first) log_info("key %s: %s", text, escape ? "closes the dropdown" : "for the open dropdown");
         return;
     }
-    if (ui->dialog != UI_DIALOG_NONE) {   // a dialog has the keyboard: Escape closes it
+    // (The report as a window of its own leaves the keys to the game: its arrow keys move through it in the app.)
+    bool report_window = app->options.window.len && ui->dialog == UI_DIALOG_REPORT && !escape;
+    if (ui->dialog != UI_DIALOG_NONE && !report_window) {   // a dialog has the keyboard: Escape closes it
         // ... except the zoom keys (Ctrl+= / Ctrl+-): resizing the interface is useful exactly when a dialog is too
         // big or too small for the window.
         const KeyBinding *zb = escape ? NULL : keymap_lookup(&app->keymap, chord);
@@ -713,7 +741,22 @@ void ui_frame(Ui *ui) {
     if (window) {   // the theme is the app's: it sends its settings
         isize theme = themes_find(&ui->themes, string_sv(&ui->app->config.theme));
         if (theme >= 0 && theme != ui->theme_index) ui_apply_theme(ui, theme);
+        if (ui->dialog == UI_DIALOG_NONE) ui->app->quit_requested = true;   // its pop-up was closed: so is the window
     } else {
+        if (ui->app->window_failed[0]) {   // a pop-up's own window did not come up: here, as before
+            UiDialog failed = window_dialog(sv(ui->app->window_failed));
+            ui->app->window_failed[0] = '\0';
+            if (failed != UI_DIALOG_NONE && ui->dialog == UI_DIALOG_NONE) {
+                ui->dialog = failed, ui->focus_id = 0;
+                anim_set(&ui->anim, CLAY_ID("ModalDialog").id, 0.0f);
+            }
+        }
+        if (ui->window_changes != ui->app->window_changes) {   // settings changed in a pop-up's own window: the theme, the text size
+            ui->window_changes = ui->app->window_changes;
+            isize theme = themes_find(&ui->themes, string_sv(&ui->app->config.theme));
+            if (theme >= 0 && theme != ui->theme_index) ui_apply_theme(ui, theme);
+            Clay_ResetMeasureTextCache();
+        }
         follow_game_layout(ui);
     }
     anim_begin_frame(&ui->anim, GetFrameTime());

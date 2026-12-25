@@ -4,6 +4,7 @@
 #include "app/app.h"
 #include "app/review_job.h"
 #include "base/codec.h"
+#include "base/console.h"
 #include "base/log.h"
 #include "core/sgf.h"
 #include "platform/platform.h"
@@ -17,54 +18,98 @@
 // ---- The main app -------------------------------------------------------------------------------------
 
 typedef struct WindowHost {
+    struct WindowHost *next;
+    const WindowKind *kind;
     LineChannel *channel;
     bool ready;              // the window reads: lines may be sent
+    bool shown;              // its window is on the screen
     const GameTree *tree;    // what the window has: the game ...
     u32 generation;
     u64 revision;
     f64 game_time;
     const GameNode *current;   // ... the current move ...
-    String config;             // ... the settings ...
+    String config;             // ... the settings (empty: to be sent again) ...
+    i64 seen;                  // ... with the window's changes up to this number in them ...
     f64 config_time;
-    String state;              // ... and what the app is doing
+    String keymap;             // ... the changed keys ...
+    bool keymap_sent;
+    String state;              // ... what the app is doing ...
+    i64 console_seq;           // ... and the console's lines up to this one
 } WindowHost;
 
-static void host_free(App *app, StringView farewell) {
-    WindowHost *h = app->report_window;
-    if (!h) return;
-    line_channel_stop(h->channel, farewell);
-    string_free(&h->config);
-    string_free(&h->state);
-    free(h);
-    app->report_window = NULL;
+static WindowHost *host_find(const App *app, StringView name) {
+    for (WindowHost *h = app->windows; h; h = h->next) {
+        if (sv_eq(name, sv(h->kind->name))) return h;
+    }
+    return NULL;
 }
 
-bool app_report_window_open(const App *app) { return app->report_window != NULL; }
-
-void window_host_stop(App *app) { host_free(app, SV("quit")); }
-
-void app_report_window_toggle(App *app) {
-    if (app->report_window) {
-        window_host_stop(app);
-        return;
+static bool host_alive(const App *app, const WindowHost *host) {
+    for (const WindowHost *h = app->windows; h; h = h->next) {
+        if (h == host) return true;
     }
+    return false;
+}
+
+static void host_free(App *app, WindowHost *host, StringView farewell) {
+    for (WindowHost **at = &app->windows; *at; at = &(*at)->next) {
+        if (*at != host) continue;
+        *at = host->next;
+        break;
+    }
+    if (host->kind->console) console_set_capture_analysis(false);   // (its Analysis lines filter asked for them)
+    line_channel_stop(host->channel, farewell);
+    string_free(&host->config);
+    string_free(&host->keymap);
+    string_free(&host->state);
+    free(host);
+}
+
+bool app_window_open(const App *app, StringView name) { return host_find(app, name) != NULL; }
+
+void app_window_close(App *app, StringView name) {
+    WindowHost *h = host_find(app, name);
+    if (h) host_free(app, h, SV("quit"));
+}
+
+void window_host_stop(App *app) {
+    while (app->windows) host_free(app, app->windows, SV("quit"));
+}
+
+bool app_window_show(App *app, StringView name) {
+    const WindowKind *kind = window_kind_find(name);
+    if (!kind) return false;
+    if (host_find(app, name)) return true;
     String exe = path_join(string_sv(&app->exe_dir), SV("gifu"));
     string_push_cstr(&exe, os_executable_suffix());
-    StringView args[] = { SV("--window"), SV("report"), SV("--portable") };   // the same settings folder as the app
-    ProcessSpec spec = { string_sv(&exe), args, app->options.portable ? countof(args) : countof(args) - 1, SV(""), NULL, 0 };
+    // The same settings folder as the app; and, for the tests, a picture of the window (--window-screenshot).
+    StringView args[8];
+    i32 n = 0;
+    args[n++] = SV("--window"), args[n++] = name;
+    if (app->options.portable) args[n++] = SV("--portable");
+    char delay[32];
+    snprintf(delay, sizeof(delay), "%.1f", app->options.window_screenshot_delay);
+    if (app->options.window_screenshot.len) {
+        args[n++] = SV("--screenshot"), args[n++] = app->options.window_screenshot;
+        args[n++] = SV("--delay"), args[n++] = sv(delay);
+    }
+    ProcessSpec spec = { string_sv(&exe), args, n, SV(""), NULL, 0 };
     String err = { 0 };
     LineChannel *channel = line_channel_start(&spec, &err);
     string_free(&exe);
     if (!channel) {
-        app_set_status(app, "Cannot open the window: %s", string_cstr(&err));
+        app_set_status(app, "Cannot open a window of its own: %s", string_cstr(&err));
         string_free(&err);
-        return;
+        return false;
     }
     WindowHost *h = calloc(1, sizeof(WindowHost));
     if (!h) abort();
+    h->kind = kind;
     h->channel = channel;
-    app->report_window = h;
-    log_info("report window: started");
+    h->next = app->windows;
+    app->windows = h;
+    log_info("window %s: started", kind->name);
+    return true;
 }
 
 static void host_send(WindowHost *h, const char *word, StringView payload, bool encode) {
@@ -76,108 +121,182 @@ static void host_send(WindowHost *h, const char *word, StringView payload, bool 
     string_free(&line);
 }
 
-static void host_receive(App *app, StringView text) {
+// What a button of a pop-up does (window_client_call in app.c names them).
+static void host_call(App *app, StringView name, StringView args) {
+    if (sv_eq(name, SV("apply_engine"))) {
+        app_apply_engine_settings(app);
+    } else if (sv_eq(name, SV("game_info_apply"))) {
+        app_game_info_apply(app);
+    } else if (sv_eq(name, SV("keymap_clear"))) {
+        if (command_find(&app->commands, args)) app_keymap_clear(app, args);
+    } else if (sv_eq(name, SV("keymap_bind"))) {   // COMMAND ADD CHORD
+        StringView command = sv_chop_token(&args);
+        bool add = sv_eq(sv_chop_token(&args), SV("1"));
+        KeyChord chord;
+        if (command_find(&app->commands, command) && key_chord_parse(sv_trim(args), &chord)) app_keymap_bind(app, command, chord, add);
+    } else if (sv_eq(name, SV("console_send"))) {
+        if (!engine_send_command(app->main.engine, args)) app_set_status(app, "The engine does not take typed commands (or none is running)");
+    } else if (sv_eq(name, SV("console_capture"))) {
+        console_set_capture_analysis(sv_eq(args, SV("1")));
+    } else if (sv_eq(name, SV("console_clear"))) {
+        console_clear();
+    } else {
+        log_warn("window: no call '" SV_FMT "'", SV_ARG(name));
+    }
+}
+
+static void host_receive(App *app, WindowHost *h, StringView text) {
     if (!sv_starts_with(text, SV(MARK))) return;
     text = sv_trim(sv_drop(text, (isize)strlen(MARK)));
     StringView word = sv_chop_token(&text);
     text = sv_trim(text);
-    WindowHost *h = app->report_window;
     if (sv_eq(word, SV("ready"))) {
         h->ready = true;
+    } else if (sv_eq(word, SV("shown"))) {
+        h->shown = true;
     } else if (sv_eq(word, SV("goto"))) {
-        GameNode *node = window_path_find(app->tree, text);
+        GameNode *node = h->kind->game ? window_path_find(app->tree, text) : NULL;
         if (node) app_goto(app, node);
     } else if (sv_eq(word, SV("run"))) {
         if (window_command_allowed(text)) command_execute(&app->commands, text);
-        else log_warn("report window: '" SV_FMT "' is not a command a window may run", SV_ARG(text));
-    } else if (sv_eq(word, SV("set"))) {
+        else log_warn("window %s: '" SV_FMT "' is not a command a window may run", h->kind->name, SV_ARG(text));
+    } else if (sv_eq(word, SV("set"))) {   // N KEY = VALUE
+        i64 number = 0;
+        if (!sv_parse_i64(sv_chop_token(&text), &number)) return;
         StringView rest = text;
         StringView key = sv_trim(sv_chop_char(&rest, '='));
-        if (window_setting_allowed(key)) {
-            config_apply_text(&app->config, text);
-            app_apply_loss_limits(app);
-        } else {
-            log_warn("report window: '" SV_FMT "' is not a setting a window may change", SV_ARG(key));
-        }
+        config_apply_text(&app->config, text);
+        app_config_changed(app, key);
+        app->window_changes++;        // the app's own window follows (ui.c)
+        h->seen = number;
+        string_clear(&h->config);     // sent back with that number, also when nothing came of the change
+    } else if (sv_eq(word, SV("call"))) {
+        StringView name = sv_chop_token(&text);
+        host_call(app, name, sv_trim(text));
     }
 }
 
 void window_host_update(App *app) {
-    WindowHost *h = app->report_window;
-    if (!h) return;
-    Line line;
-    while (line_channel_poll(h->channel, &line)) {
-        bool closed = line.kind == LINE_EXITED;
-        if (line.kind == LINE_STDOUT) host_receive(app, string_sv(&line.text));
-        else if (line.kind == LINE_STDERR) {   // the window's log: its warnings and errors are the app's too
-            StringView text = string_sv(&line.text);
-            if (sv_starts_with(text, SV("[warn]")) || sv_starts_with(text, SV("[error]"))) log_warn("report window: " SV_FMT, SV_ARG(text));
-            else log_debug("report window: " SV_FMT, SV_ARG(text));
-        }
-        line_free(&line);
-        if (closed) {   // the window was closed (or its process ended)
-            log_info("report window: closed");
-            host_free(app, SV(""));
-            return;
-        }
-    }
-    if (!h->ready) return;
+    if (!app->windows) return;
     f64 now = os_time_seconds();
-    // The settings: when they changed (looked at twice a second).
-    if (!h->config.len || now - h->config_time > 0.5) {
-        h->config_time = now;
-        String text = { 0 };
-        config_write_text(&app->config, &text);
-        if (!sv_eq(string_sv(&text), string_sv(&h->config))) {
-            host_send(h, "config", string_sv(&text), true);
-            string_free(&h->config);
-            h->config = text;
-        } else {
-            string_free(&text);
+    String config = { 0 }, keymap = { 0 }, state = { 0 }, sgf = { 0 };
+    for (WindowHost *h = app->windows, *next = NULL; h; h = next) {
+        next = h->next;
+        Line line;
+        bool closed = false;
+        while (!closed && line_channel_poll(h->channel, &line)) {
+            closed = line.kind == LINE_EXITED;
+            if (line.kind == LINE_STDOUT) {
+                host_receive(app, h, string_sv(&line.text));
+                if (!host_alive(app, h)) {   // what it asked for closed it
+                    line_free(&line);
+                    goto done;   // (the list changed under the loop: the rest next frame)
+                }
+            } else if (line.kind == LINE_STDERR) {   // the window's log: its warnings and errors are the app's too
+                StringView text = string_sv(&line.text);
+                if (sv_starts_with(text, SV("[warn]")) || sv_starts_with(text, SV("[error]"))) log_warn("window %s: " SV_FMT, h->kind->name, SV_ARG(text));
+                else log_debug("window %s: " SV_FMT, h->kind->name, SV_ARG(text));
+            }
+            line_free(&line);
+        }
+        if (closed) {   // the window was closed (or its process ended)
+            log_info("window %s: closed", h->kind->name);
+            if (!h->shown) {   // it never came up (no second window on this system): the pop-up opens inside the app's window
+                app_set_status(app, "Cannot open a window of its own: the pop-up opens here");
+                snprintf(app->window_failed, sizeof(app->window_failed), "%s", h->kind->name);
+            }
+            host_free(app, h, SV(""));
+            continue;
+        }
+        if (!h->ready) continue;
+        // The settings and the changed keys: when they changed (looked at twice a second), and at once after a
+        // change the window made.
+        if (!h->config.len || now - h->config_time > 0.5) {
+            h->config_time = now;
+            if (!config.len) config_write_all(&app->config, &config);
+            if (!sv_eq(string_sv(&config), string_sv(&h->config))) {
+                String line_text = string_format("%lld ", (long long)h->seen);
+                base64_encode(string_sv(&config), &line_text);
+                host_send(h, "config", string_sv(&line_text), false);
+                string_free(&line_text);
+                string_clear(&h->config);
+                string_push(&h->config, string_sv(&config));
+            }
+            if (!keymap.data) keymap = keymap_diff_kv(&app->keymap, &app->keymap_defaults);
+            if (!h->keymap_sent || !sv_eq(string_sv(&keymap), string_sv(&h->keymap))) {
+                host_send(h, "keymap", string_sv(&keymap), true);
+                string_clear(&h->keymap);
+                string_push(&h->keymap, string_sv(&keymap));
+                h->keymap_sent = true;
+            }
+        }
+        // The game: another game at once; a changed one (moves, analysis) at most once a second, since the
+        // analysis of the position on the board changes it many times a second.
+        if (h->kind->game) {
+            bool other_game = h->tree != app->tree || h->generation != app->tree_generation;
+            if (other_game || (h->revision != app->tree->revision && now - h->game_time >= 1.0)) {
+                u64 revision = app->tree->revision;
+                if (!sgf.data) {
+                    game_tree_store_evals(app->tree);   // the analysis as SGF properties, as a saved game has it
+                    app->tree->revision = revision;     // ... which is no change to the game
+                    sgf = sgf_write(app->tree);
+                }
+                host_send(h, "game", string_sv(&sgf), true);
+                h->tree = app->tree, h->generation = app->tree_generation, h->revision = revision, h->game_time = now;
+                h->current = NULL;
+            }
+            if (h->current != app->tree->current) {
+                String path = { 0 };
+                window_path_write(app->tree->current, &path);
+                host_send(h, "at", string_sv(&path), false);
+                string_free(&path);
+                h->current = app->tree->current;
+            }
+        }
+        // What the app is doing.
+        if (!state.len) {
+            WindowState s = { 0 };
+            isize done = 0, total = 0;
+            s.analysing = app_game_analysis_running(app);
+            app_game_analysis_progress(app, &done, &total);
+            s.done = done, s.total = total;
+            ReviewStage stage = REVIEW_STAGE_NONE;
+            s.reviewing = app_review_progress(app, &stage, &s.review_seconds);
+            s.review_stage = (i32)stage;
+            s.review_profiling = app_review_profiling(app);
+            s.ranking = app_rank_progress(app, &s.rank_done, &s.rank_total);
+            const CommandDef *analyze = command_find(&app->commands, SV("analysis.game"));
+            s.can_analyze = command_is_enabled(&app->commands, analyze);
+            s.engine_pending = app_engine_settings_pending(app);
+            window_state_write(&s, &state);
+        }
+        if (!sv_eq(string_sv(&state), string_sv(&h->state))) {
+            host_send(h, "state", string_sv(&state), false);
+            string_clear(&h->state);
+            string_push(&h->state, string_sv(&state));
+        }
+        // The console's lines: those the window does not have yet (a part of them a frame, after a long run).
+        if (h->kind->console) {
+            i64 first = console_first_seq(), last = console_last_seq();
+            if (h->console_seq < first - 1) h->console_seq = first - 1;
+            for (i32 n = 0; n < 400 && h->console_seq < last; ++n) {
+                ConsoleLine l;
+                if (!console_get(++h->console_seq, &l)) continue;   // cleared
+                String text = string_format("%d %.3f ", (i32)l.kind, l.time);
+                base64_encode(sv(l.source[0] ? l.source : "-"), &text);
+                string_push_char(&text, ' ');
+                base64_encode(string_sv(&l.text), &text);
+                host_send(h, "line", string_sv(&text), false);
+                string_free(&text);
+                string_free(&l.text);
+            }
         }
     }
-    // The game: another game at once; a changed one (moves, analysis) at most once a second, since the analysis
-    // of the position on the board changes it many times a second.
-    bool other_game = h->tree != app->tree || h->generation != app->tree_generation;
-    if (other_game || (h->revision != app->tree->revision && now - h->game_time >= 1.0)) {
-        u64 revision = app->tree->revision;
-        game_tree_store_evals(app->tree);   // the analysis as SGF properties, as a saved game has it
-        app->tree->revision = revision;     // ... which is no change to the game
-        String sgf = sgf_write(app->tree);
-        host_send(h, "game", string_sv(&sgf), true);
-        string_free(&sgf);
-        h->tree = app->tree, h->generation = app->tree_generation, h->revision = revision, h->game_time = now;
-        h->current = NULL;
-    }
-    if (h->current != app->tree->current) {
-        String path = { 0 };
-        window_path_write(app->tree->current, &path);
-        host_send(h, "at", string_sv(&path), false);
-        string_free(&path);
-        h->current = app->tree->current;
-    }
-    // What the app is doing.
-    WindowState s = { 0 };
-    isize done = 0, total = 0;
-    s.analysing = app_game_analysis_running(app);
-    app_game_analysis_progress(app, &done, &total);
-    s.done = done, s.total = total;
-    ReviewStage stage = REVIEW_STAGE_NONE;
-    s.reviewing = app_review_progress(app, &stage, &s.review_seconds);
-    s.review_stage = (i32)stage;
-    s.review_profiling = app_review_profiling(app);
-    s.ranking = app_rank_progress(app, &s.rank_done, &s.rank_total);
-    const CommandDef *analyze = command_find(&app->commands, SV("analysis.game"));
-    s.can_analyze = command_is_enabled(&app->commands, analyze);
-    String state = { 0 };
-    window_state_write(&s, &state);
-    if (!sv_eq(string_sv(&state), string_sv(&h->state))) {
-        host_send(h, "state", string_sv(&state), false);
-        string_free(&h->state);
-        h->state = state;
-    } else {
-        string_free(&state);
-    }
+done:
+    string_free(&config);
+    string_free(&keymap);
+    string_free(&state);
+    string_free(&sgf);
 }
 
 // ---- The window's process -----------------------------------------------------------------------------
@@ -188,7 +307,10 @@ static struct {
     bool ended;          // the app's end of the link is closed
     Thread thread;
     WindowState state;
+    App *app;
+    const WindowKind *kind;
     String config;       // the settings as last sent or received: a difference is the window's own change
+    i64 sent;            // the number of the window's last change
 } g_client;
 
 static i32 client_reader(void *arg) {
@@ -218,8 +340,11 @@ static void client_send(const char *word, StringView text) {
     fflush(stdout);
 }
 
+void window_client_shown(void) { client_send("shown", SV("")); }
+
 void window_client_begin(void) {
     os_stdio_plain();
+    console_set_mirror(true);   // its console is the app's (the lines the app sends), not this process's own log
     mutex_init(&g_client.mutex);
     if (!thread_start(&g_client.thread, client_reader, NULL)) {
         g_client.ended = true;
@@ -229,19 +354,49 @@ void window_client_begin(void) {
     client_send("ready", SV(""));
 }
 
+// The changes made in the window go to the app, which keeps the settings: each with its number, and before
+// anything else the window asks for, so that the app acts on the settings as the window shows them.
+static void client_send_settings(App *app) {
+    String text = { 0 };
+    config_write_all(&app->config, &text);
+    if (!sv_eq(string_sv(&text), string_sv(&g_client.config))) {
+        String changed = { 0 };
+        window_settings_changed(string_sv(&g_client.config), string_sv(&text), &changed);
+        StringView lines = string_sv(&changed);
+        while (lines.len) {
+            StringView line = sv_chop_line(&lines);
+            if (!line.len) continue;
+            printf(MARK "set %lld " SV_FMT "\n", (long long)++g_client.sent, SV_ARG(line));
+        }
+        fflush(stdout);
+        string_free(&changed);
+        string_free(&g_client.config);
+        g_client.config = text;
+    } else {
+        string_free(&text);
+    }
+}
+
 // A command in the window: asked of the app when a window may, run here when it only changes how this window
 // looks, dropped otherwise (the window changes nothing itself).
 static bool client_intercept(void *context, StringView id) {
     UNUSED(context);
     if (sv_starts_with(id, SV("view.zoom_"))) return false;
-    if (window_command_allowed(id)) client_send("run", id);
+    // (Moving through the game is for the pop-ups that show it.)
+    bool of_game = sv_starts_with(id, SV("nav.")) || sv_eq(id, SV("analysis.game"));
+    if (window_command_allowed(id) && (!of_game || (g_client.kind && g_client.kind->game))) {
+        if (g_client.app) client_send_settings(g_client.app);
+        client_send("run", id);
+    }
     return true;
 }
 
 void window_client_attach(App *app) {
+    g_client.app = app;
+    g_client.kind = window_kind_find(app->options.window);
     app->commands.intercept = client_intercept;
     app->window_state = &g_client.state;
-    config_write_text(&app->config, &g_client.config);
+    config_write_all(&app->config, &g_client.config);
 }
 
 void window_client_goto(App *app, const GameNode *node) {
@@ -250,6 +405,15 @@ void window_client_goto(App *app, const GameNode *node) {
     window_path_write(node, &path);
     client_send("goto", string_sv(&path));
     string_free(&path);
+}
+
+bool window_client_call(App *app, const char *name, StringView args) {
+    if (!app->options.window.len) return false;
+    client_send_settings(app);
+    String text = string_format("%s " SV_FMT, name, SV_ARG(args));
+    client_send("call", string_sv(&text));
+    string_free(&text);
+    return true;
 }
 
 static void client_apply(App *app, StringView text) {
@@ -263,10 +427,26 @@ static void client_apply(App *app, StringView text) {
     } else if (sv_eq(word, SV("state"))) {
         WindowState s;
         if (window_state_parse(text, &s)) g_client.state = s;
-    } else if (sv_eq(word, SV("config")) || sv_eq(word, SV("game"))) {
+    } else if (sv_eq(word, SV("line"))) {   // KIND TIME SOURCE TEXT
+        i64 kind = 0;
+        f64 time = 0;
+        String source = { 0 }, line = { 0 };
+        if (sv_parse_i64(sv_chop_token(&text), &kind) && sv_parse_f64(sv_chop_token(&text), &time) && base64_decode(sv_chop_token(&text), &source) &&
+            base64_decode(sv_trim(text), &line)) {
+            console_put((ConsoleKind)kind, string_sv(&source), string_sv(&line), time);
+        }
+        string_free(&source);
+        string_free(&line);
+    } else if (sv_eq(word, SV("config")) || sv_eq(word, SV("game")) || sv_eq(word, SV("keymap"))) {
+        i64 number = 0;
+        if (sv_eq(word, SV("config"))) {
+            if (!sv_parse_i64(sv_chop_token(&text), &number)) return;
+            if (number != g_client.sent) return;   // from before a change made here: the settings with it follow
+            text = sv_trim(text);
+        }
         String bytes = { 0 };
         if (!base64_decode(text, &bytes)) {
-            log_warn("window: unreadable %s line", sv_eq(word, SV("game")) ? "game" : "config");
+            log_warn("window: unreadable " SV_FMT " line", SV_ARG(word));
         } else if (sv_eq(word, SV("config"))) {
             String language = string_from(string_sv(&app->config.language));
             config_apply_text(&app->config, string_sv(&bytes));
@@ -274,7 +454,9 @@ static void client_apply(App *app, StringView text) {
             app_apply_loss_limits(app);
             string_free(&language);
             string_clear(&g_client.config);
-            config_write_text(&app->config, &g_client.config);
+            config_write_all(&app->config, &g_client.config);
+        } else if (sv_eq(word, SV("keymap"))) {
+            window_client_keymap(app, string_sv(&bytes));
         } else {
             SgfError err;
             GameTree *tree = sgf_parse(string_sv(&bytes), &err);
@@ -286,24 +468,8 @@ static void client_apply(App *app, StringView text) {
     }
 }
 
-// The window's own changes to the settings it may change go to the app, which keeps the settings.
-static void client_send_settings(App *app) {
-    String text = { 0 };
-    config_write_text(&app->config, &text);
-    if (!sv_eq(string_sv(&text), string_sv(&g_client.config))) {
-        String changed = { 0 };
-        window_settings_changed(string_sv(&g_client.config), string_sv(&text), &changed);
-        StringView lines = string_sv(&changed);
-        while (lines.len) client_send("set", sv_chop_line(&lines));
-        string_free(&changed);
-        string_free(&g_client.config);
-        g_client.config = text;
-    } else {
-        string_free(&text);
-    }
-}
-
 void window_client_update(App *app) {
+    client_send_settings(app);   // first: settings the app sent before it has them are then known to be old
     for (;;) {
         String line = { 0 };
         bool have = false, ended = false;
@@ -324,5 +490,4 @@ void window_client_update(App *app) {
         client_apply(app, string_sv(&line));
         string_free(&line);
     }
-    client_send_settings(app);
 }

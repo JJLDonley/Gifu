@@ -1129,18 +1129,6 @@ static DeepReport *report_data(Ui *ui) {
 
 void deep_report_dialog(Ui *ui) { ui_modal_shell(ui, tr(ui, "report.deep_title", "Deep report"), 940, body, NULL, report_data(ui)); }
 
-// The report as the whole of a window of its own (app/window_link.h): the same body, filling the window.
-void deep_report_window(Ui *ui) {
-    f32 sw = (f32)GetScreenWidth(), sh = (f32)GetScreenHeight();
-    ui->modal_width = sw;
-    CLAY({ .id = CLAY_ID("ReportWindow"),
-           .layout = { .sizing = { CLAY_SIZING_FIXED(sw), CLAY_SIZING_FIXED(sh) }, .layoutDirection = CLAY_TOP_TO_BOTTOM,
-                       .padding = { ui_u16(ui, 20), ui_u16(ui, 20), ui_u16(ui, 14), ui_u16(ui, 16) }, .childGap = ui_u16(ui, 14) },
-           .backgroundColor = color_to_clay(ui->theme->colors.surface) }) {
-        body(ui, report_data(ui));
-    }
-}
-
 // ---- Style ------------------------------------------------------------------------------------------
 
 typedef struct StyleSlider {

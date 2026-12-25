@@ -41,6 +41,8 @@ static bool parse_args(int argc, char **argv, AppOptions *opts) {
         else if (sv_eq(a, SV("--engine")) && has_value) opts->engine = sv(argv[++i]);
         else if (sv_eq(a, SV("--screenshot")) && has_value) opts->screenshot = sv(argv[++i]);
         else if (sv_eq(a, SV("--delay")) && has_value) opts->screenshot_delay = atof(argv[++i]);
+        else if (sv_eq(a, SV("--window-screenshot")) && has_value) opts->window_screenshot = sv(argv[++i]);   // (tests)
+        else if (sv_eq(a, SV("--window-delay")) && has_value) opts->window_screenshot_delay = atof(argv[++i]);
         else if (sv_eq(a, SV("--portable"))) opts->portable = true;
         else if (sv_eq(a, SV("--move")) && has_value) opts->start_move = atoi(argv[++i]);
         else if (sv_eq(a, SV("--out")) && has_value) opts->output_dir = sv(argv[++i]);
@@ -93,7 +95,7 @@ static bool parse_args(int argc, char **argv, AppOptions *opts) {
         else if (sv_eq(a, SV("--state-log")) && has_value) opts->state_log = sv(argv[++i]);
         else if (sv_eq(a, SV("--window")) && has_value) {   // started by a running Gifu (app/window_link.h)
             opts->window = sv(argv[++i]), opts->engine = SV("none");
-            if (!sv_eq(opts->window, SV("report"))) return false;
+            if (!window_kind_find(opts->window)) return false;
         }
         else if (sv_eq(a, SV("--verbose"))) log_set_level(LOG_LEVEL_DEBUG);
         else if (sv_eq(a, SV("--help")) || sv_eq(a, SV("-h"))) return false;
@@ -153,7 +155,7 @@ int main(int argc, char **argv) {
         os_set_view_only();
         break;
     }
-    AppOptions options = { .screenshot_delay = 1.0 };
+    AppOptions options = { .screenshot_delay = 1.0, .window_screenshot_delay = 2.0 };
     if (!parse_args(argc, argv, &options)) {
         usage();
         return 2;
@@ -179,11 +181,15 @@ int main(int argc, char **argv) {
     if (!app_init(app, &options)) return 1;
 
     SetTraceLogLevel(LOG_WARNING);
-    bool own_window = options.window.len > 0;
-    i32 config_width = own_window ? 1000 : app->config.window_width, config_height = own_window ? 860 : app->config.window_height;
+    // A pop-up as a window of its own (app/window_link.h): its size for its content at the interface's scale.
+    const WindowKind *kind = window_kind_find(options.window);
+    bool own_window = kind != NULL;
+    f32 kind_scale = CLAMP(app->config.ui_scale, 0.5f, 3.0f);
+    i32 config_width = own_window ? (i32)((f32)kind->width * kind_scale) : app->config.window_width;
+    i32 config_height = own_window ? (i32)((f32)kind->height * kind_scale) : app->config.window_height;
     i32 width = options.window_width ? options.window_width : config_width;
     i32 height = options.window_height ? options.window_height : config_height;
-    String title = own_window ? string_format(SV_FMT " — Gifu", SV_ARG(app_tr(app, "report.deep_title", "Deep report"))) : string_from(SV("Gifu"));
+    String title = own_window ? string_format(SV_FMT " — Gifu", SV_ARG(app_tr(app, kind->title_key, kind->title))) : string_from(SV("Gifu"));
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT);
     InitWindow(width, height, string_cstr(&title));
     if (!IsWindowReady()) {   // e.g. no 4x multisampling (virtual machines, software OpenGL, remote desktops)
@@ -208,7 +214,19 @@ int main(int argc, char **argv) {
         h = MIN(h, GetMonitorHeight(monitor) - 80);
         SetWindowSize(w, h);
     }
-    SetWindowMinSize(800, 560);
+    if (own_window) {   // (no larger than the screen it is on)
+        window_client_shown();
+        i32 monitor = GetCurrentMonitor();
+        i32 w = MIN(GetScreenWidth(), GetMonitorWidth(monitor) - 40), h = MIN(GetScreenHeight(), GetMonitorHeight(monitor) - 80);
+        if (w != GetScreenWidth() || h != GetScreenHeight()) {
+            Vector2 at = GetMonitorPosition(monitor);
+            SetWindowSize(w, h);
+            SetWindowPosition((i32)at.x + (GetMonitorWidth(monitor) - w) / 2, (i32)at.y + 40);
+        }
+        SetWindowMinSize(320, 200);
+    } else {
+        SetWindowMinSize(800, 560);
+    }
     if (options.window_pos_set) SetWindowPosition(options.window_x, options.window_y);
     // Window / taskbar icon (the Windows exe also embeds it as a resource).
     String icon_path = path_join(string_sv(&app->assets_dir), SV("icons/gifu.png"));
@@ -243,6 +261,7 @@ int main(int argc, char **argv) {
             break;
         }
     }
+    if (own_window) ui_close_dialog(ui);   // closed by its window's own button: what closing that pop-up does (Settings applies)
     if (!IsWindowFullscreen() && !options.screenshot.len && !own_window) {
         Vector2 dpi_now = GetWindowScaleDPI();
         app->config.window_width = (i32)((f32)GetScreenWidth() / MAX(dpi_now.x, 1.0f));

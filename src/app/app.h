@@ -36,6 +36,8 @@ typedef struct AppOptions {
     // --window NAME: this run is one window of a running Gifu, started by it (app/window_link.h). It is a
     // view: no engine, no file written, no settings saved.
     StringView window;
+    StringView window_screenshot;   // --window-screenshot FILE: for tests, the pop-up windows this run opens save that picture and close
+    f64 window_screenshot_delay;
     i32 run_command_count;
     StringView settings[16];      // "key=value" config overrides (--set)
     i32 setting_count;
@@ -202,7 +204,9 @@ typedef struct App {
     BoardSync *board_sync;
     BoardSyncState board_sync_state;
     struct LineChannel *area_picker;   // `gifu --select-area` helper while picking
-    struct WindowHost *report_window;  // the Deep report in a window of its own, while open (app/window_link.h)
+    struct WindowHost *windows;        // the pop-ups that are open as windows of their own (app/window_link.h)
+    u32 window_changes;                // counts the settings changes made in them: the app's own window follows (ui.c)
+    char window_failed[24];            // a pop-up whose own window did not come up: ui.c opens it inside the app's window
     struct WindowState *window_state;  // in such a window's process: what the main app is doing (NULL in the app)
     GameNode *sync_node;               // where sync left off (new moves go after it, wherever the user looks)
     const GameTree *sync_tree;         // ...in this tree
@@ -264,6 +268,11 @@ void app_set_region(App *app, BoardRegion region);
 bool app_tsumego_frame(App *app);
 // Engine-restarting settings (engine, engine2, katago.*) wait for this (Settings -> Apply, or closing Settings).
 void app_apply_engine_settings(App *app);
+// The Console: a typed command to the engine (false: it takes none, said in the status line), whether the
+// streaming analysis lines are kept, and Clear.
+bool app_console_send(App *app, StringView command);
+void app_console_capture(App *app, bool analysis_lines);
+void app_console_clear(App *app);
 bool app_engine_settings_pending(const App *app);
 // An edit to the game (the only thing that marks it unsaved; analysis does not).
 void app_mark_edited(App *app);

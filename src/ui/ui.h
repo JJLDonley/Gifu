@@ -175,6 +175,7 @@ typedef struct Ui {
     // Number inputs (ui_number_input): an edit buffer per field, reused by id.
     struct { u32 id; TextEdit edit; f64 shown; u64 frame; } number_fields[32];
     u64 number_frame;
+    u32 window_changes;   // App.window_changes as last followed
     bool focus_claimed;   // a focused input was laid out this frame
     bool text_dragging;
     u32 scrollbar_drag;   // scrollbar thumb being dragged (Clay id), 0 = none
@@ -325,7 +326,6 @@ void ui_label_rows(Ui *ui, StringView text, FontRole role, f32 size, Color color
 f32 ui_modal_inner(const Ui *ui);
 void ui_stone_dot(Ui *ui, Stone color);   // small stone marker (panels.c)
 void deep_report_dialog(Ui *ui);          // deep_report.c
-void deep_report_window(Ui *ui);          // deep_report.c: the report as a whole window (`gifu --window report`)
 // A game review being made: "Reviewing 87 / 194 · 2:13", then its last steps by name (empty when none is). review_report.c
 StringView ui_review_progress_text(Ui *ui);
 void profile_dialog_body(Ui *ui, void *user);   // deep_report.c: the user's profile

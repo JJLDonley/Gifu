@@ -3,6 +3,7 @@
 #include "app/custom_engines.h"
 #include "app/updater.h"
 #include "app/window_link.h"
+#include "base/console.h"
 
 #include "platform/file_dialog.h"
 #include "core/sgf_analysis.h"
@@ -96,6 +97,10 @@ static void keymap_save(App *app) {
 void app_keymap_bind(App *app, StringView command, KeyChord chord, bool add) {
     char text[64];
     key_chord_format(chord, text, (i32)sizeof(text));
+    String call = string_format(SV_FMT " %d %s", SV_ARG(command), add, text);
+    bool asked = window_client_call(app, "keymap_bind", string_sv(&call));   // in a window of its own: the app's to do
+    string_free(&call);
+    if (asked) return;
     const KeyBinding *old = keymap_lookup(&app->keymap, chord);
     if (old && !sv_eq(string_sv(&old->command), command)) {
         const CommandDef *def = command_find(&app->commands, string_sv(&old->command));
@@ -112,8 +117,22 @@ void app_keymap_bind(App *app, StringView command, KeyChord chord, bool add) {
 }
 
 void app_keymap_clear(App *app, StringView command) {
+    if (window_client_call(app, "keymap_clear", command)) return;
     keymap_clear_command(&app->keymap, command);
     keymap_save(app);
+}
+
+// In a window of its own: the keys as the app has them (its changes to the shipped ones).
+void window_client_keymap(App *app, StringView changed) {
+    String shipped = path_join(string_sv(&app->assets_dir), SV("data/keymap.kv"));
+    KvFile kv = { 0 };
+    if (kv_load(&kv, string_sv(&shipped))) {
+        kv_parse(&kv, changed);
+        keymap_free(&app->keymap);
+        keymap_load_kv(&app->keymap, &kv, SV("keymap.kv"));
+    }
+    kv_free(&kv);
+    string_free(&shipped);
 }
 
 void app_keymap_reset(App *app) {
@@ -1727,6 +1746,7 @@ void app_reload_language(App *app) {
 // Settings that need KataGo restarted are collected and applied together
 // (app_apply_engine_settings): restarting on every click froze the UI.
 void app_apply_engine_settings(App *app) {
+    if (window_client_call(app, "apply_engine", SV(""))) return;
     if (!app->restart_main_pending && !app->restart_second_pending) return;
     bool main = app->restart_main_pending, second = app->restart_second_pending;
     app->restart_main_pending = app->restart_second_pending = false;
@@ -1738,7 +1758,31 @@ void app_apply_engine_settings(App *app) {
     app_set_status(app, "Engine settings applied");
 }
 
-bool app_engine_settings_pending(const App *app) { return app->restart_main_pending || app->restart_second_pending; }
+bool app_console_send(App *app, StringView command) {
+    if (window_client_call(app, "console_send", command)) return true;   // in a window of its own: the app's to do
+    if (engine_send_command(app->main.engine, command)) return true;
+    app_set_status(app, "The engine does not take typed commands (or none is running)");
+    return false;
+}
+
+void app_console_capture(App *app, bool analysis_lines) {
+    if (app->options.window.len) {   // in a window of its own: the app is told when it changes
+        static i32 told = -1;
+        if (told != (i32)analysis_lines) told = analysis_lines, (void)window_client_call(app, "console_capture", analysis_lines ? SV("1") : SV("0"));
+        return;
+    }
+    console_set_capture_analysis(analysis_lines);
+}
+
+void app_console_clear(App *app) {
+    console_clear();
+    (void)window_client_call(app, "console_clear", SV(""));
+}
+
+bool app_engine_settings_pending(const App *app) {
+    if (app->window_state) return app->window_state->engine_pending;
+    return app->restart_main_pending || app->restart_second_pending;
+}
 
 // The Distribution buckets (and the mistake / blunder counts) from the settings.
 void app_apply_loss_limits(App *app) {
@@ -1751,6 +1795,11 @@ void app_apply_loss_limits(App *app) {
 }
 
 void app_config_changed(App *app, StringView key) {
+    if (app->options.window.len) {   // a window of its own: how it shows things; the rest is the app's, which gets the change
+        if (sv_eq(key, SV("language"))) app_reload_language(app);
+        else app_apply_loss_limits(app);
+        return;
+    }
     if (sv_eq(key, SV("report.winrate_limits")) || sv_eq(key, SV("report.score_limits")) || sv_starts_with(key, SV("report.match_")) ||
         sv_starts_with(key, SV("report.phase_")) || sv_starts_with(key, SV("estimate."))) {
         app_apply_loss_limits(app);
@@ -1979,6 +2028,7 @@ void app_set_komi(App *app, f64 komi) {
 }
 
 void app_game_info_apply(App *app) {
+    if (window_client_call(app, "game_info_apply", SV(""))) return;
     GameTree *tree = app->tree;
     bool changed = false;
     for (isize i = 0; i < countof(GAME_INFO_TEXT); ++i) {
