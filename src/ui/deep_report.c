@@ -261,23 +261,23 @@ static void overview(DeepReport *d) {
     StageReport st[3];
     range_stats(d, range, from, to, st);
     butterfly_header(d, st);
-    // Hawk Eye's figures (LizzieYzy): accuracy (played visits / best visits), match
-    // (top N with at least P% of the best's visits), best move, average losses.
+    // Hawk Eye's figures (LizzieYzy): best move first, then accuracy (played visits / best
+    // visits), match (top N with at least P% of the best's visits), average losses.
     enum { ROWS = 5 };
     f32 row_px = fmaxf((d->page_h - ui_px(ui, 150)) / (f32)ROWS, ui_px(ui, 28));
     f32 font = font_for_row(ui, row_px, 13.0f, 18.0f);
     ButterflyRow rows[ROWS] = {
+        { tr(ui, "report.accuracy", "Best move"), { 0 }, { 0 }, "%.0f%%", 100.0f, false },
         { tr(ui, "report.accuracy_score_title", "Accuracy"), { 0 }, { 0 }, "%.1f", 100.0f, false },
         { tr(ui, "report.match", "Match"), { 0 }, { 0 }, "%.0f%%", 100.0f, false },
-        { tr(ui, "report.accuracy", "Best move"), { 0 }, { 0 }, "%.0f%%", 100.0f, false },
         { tr(ui, "report.avg_loss", "Avg loss"), { 0 }, { 0 }, "%.1f%%", 0, true },
         { tr(ui, "report.avg_score_loss", "Avg points lost"), { 0 }, { 0 }, "%.2f", 0, true },
     };
     for (Stone color = STONE_BLACK; color <= STONE_WHITE; ++color) {
         const StageReport *s = &st[color];
         bool visits = s->match_moves > 0;
-        f32 v[ROWS] = { s->accuracy, visits ? 100.0f * (f32)s->matches / (f32)s->match_moves : 0,
-                        visits ? 100.0f * (f32)s->top1 / (f32)s->match_moves : 0, s->avg_winrate_loss * 100.0f, s->avg_score_loss };
+        f32 v[ROWS] = { visits ? 100.0f * (f32)s->top1 / (f32)s->match_moves : 0, s->accuracy,
+                        visits ? 100.0f * (f32)s->matches / (f32)s->match_moves : 0, s->avg_winrate_loss * 100.0f, s->avg_score_loss };
         bool known[ROWS] = { visits, visits, visits, s->moves > 0, s->score_moves > 0 };   // no points from Leela
         for (i32 r = 0; r < ROWS; ++r) {
             rows[r].value[color] = v[r];
