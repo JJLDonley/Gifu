@@ -1524,8 +1524,12 @@ static void main_engine_update(App *app) {
                 if (ev.status == ENGINE_STATUS_READY) app_set_status(app, "%s ready", string_cstr(&app->main.profile->name));
                 if (ev.status == ENGINE_STATUS_FAILED) {
                     string_free(&app->main.error);
-                    app->main.error = string_from(ev.text.len && sv_eq(string_sv(&app->main.profile->kind), SV("katago-remote"))
-                                                      ? ev.text : SV("engine exited (see engine log)"));
+                    // The CUDA build exits at once without an NVIDIA card and driver, or without NVIDIA's libraries beside it.
+                    bool cuda = sv_find(string_sv(&app->main.profile->program), SV("-cuda/")) >= 0;
+                    app->main.error = string_from(ev.text.len && sv_eq(string_sv(&app->main.profile->kind), SV("katago-remote")) ? ev.text
+                                                  : cuda ? SV("KataGo CUDA did not start: it needs an NVIDIA graphics card with a current driver, and NVIDIA's "
+                                                              "libraries (Engine -> Download engines...)")
+                                                         : SV("engine exited (see engine log)"));
                 }
                 break;
             case ENGINE_EVENT_ANALYSIS:

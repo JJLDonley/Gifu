@@ -29,7 +29,7 @@ static void usage(void) {
             "       gifu --profile [--set profile.names=A,B --set profile.folder=DIR]   (build and print the profile)\n"
             "       gifu --read-board FILE.png|screen [--capture-area X,Y,W,H] [--size 19]   (board recognition)\n"
             "       gifu --capture OUT.png [--capture-area X,Y,W,H] [--set sync.capture=auto|dxgi|gdi|x11|portal|grim|command]\n"
-            "       gifu --install engine,network,human|all [--backend opencl|eigenavx2|eigen|cuda12.8-cudnn9.8.0] [--install-dir DIR]\n");
+            "       gifu --install engine,nvidia,network,human|all [--backend opencl|eigenavx2|eigen|cuda12.8-cudnn9.8.0] [--install-dir DIR]\n");
 }
 
 static bool parse_args(int argc, char **argv, AppOptions *opts) {

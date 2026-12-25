@@ -10,6 +10,8 @@ typedef Vec(String) StringVec;
 void string_vec_free(StringVec *v);
 
 NODISCARD bool os_read_file(StringView path, String *out);
+// `size` bytes of a file from `offset`: all of them, or false. For files too big to read whole.
+NODISCARD bool os_read_file_range(StringView path, i64 offset, i64 size, String *out);
 NODISCARD bool os_write_file(StringView path, StringView data);
 bool os_file_exists(StringView path);
 i64 os_file_mtime(StringView path);   // modification time (opaque units), 0 if missing

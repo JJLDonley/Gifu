@@ -16,7 +16,8 @@ katago-opencl.human_model = ${root}/katago/networks/human
 
 # One profile for each engine build Engine -> Download engines... offers (installer.c BACKENDS):
 # a build shows in the engine lists once it is downloaded. The NVIDIA CUDA build also needs
-# NVIDIA's CUDA and cuDNN libraries on the computer.
+# NVIDIA's cuBLAS, NVRTC and cuDNN libraries: on Windows the same window downloads them and puts
+# them beside katago.exe (installer.c LIBRARIES); on Linux they must be on the computer.
 katago-cuda.name = KataGo · CUDA
 katago-cuda.kind = katago-gtp
 katago-cuda.device = gpu

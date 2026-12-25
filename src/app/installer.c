@@ -15,8 +15,43 @@ static const KataGoBackend BACKENDS[] = {
     { "opencl", "opencl", "OpenCL (any GPU: Intel, AMD, NVIDIA)" },
     { "eigenavx2", "eigenavx2", "CPU (AVX2)" },
     { "eigen", "eigen", "CPU (compatible)" },
-    { "cuda12.8-cudnn9.8.0", "cuda", "NVIDIA CUDA" },
+    { "cuda12.8-cudnn9.8.0", "cuda", "NVIDIA CUDA", true },
 };
+
+// For the cuda12.8-cudnn9.8.0 build, from NVIDIA's lists (redistrib_12.8.0.json, cuDNN's redistrib_9.8.0.json).
+#define NVIDIA_REDIST "https://developer.download.nvidia.com/compute/"
+static const NvidiaLibrary LIBRARIES[] = {
+    { "cuBLAS 12.8", NVIDIA_REDIST "cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-12.8.3.14-archive.zip",
+      "a2f990cf61f0086d942632f2455727240baa9378c2e9fa2bdda56ef81f6cf8ad", 574528660, "cublas64_12.dll", "NVIDIA-cuBLAS-LICENSE.txt" },
+    { "NVRTC 12.8", NVIDIA_REDIST "cuda/redist/cuda_nvrtc/windows-x86_64/cuda_nvrtc-windows-x86_64-12.8.61-archive.zip",
+      "e43603b09f8a52d681ceb814c00b655af19da53692ab91671dabbf8071c8f93d", 305553480, "nvrtc64_120_0.dll", "NVIDIA-NVRTC-LICENSE.txt" },
+    { "cuDNN 9.8", NVIDIA_REDIST "cudnn/redist/cudnn/windows-x86_64/cudnn-windows-x86_64-9.8.0.87_cuda12-archive.zip",
+      "d8a23705e3884b137b7e05449fb2b61bfa524e7cfc3fda80743d633f423c6ce4", 675349654, "cudnn64_9.dll", "NVIDIA-cuDNN-LICENSE.txt" },
+};
+
+isize katago_library_count(const KataGoBackend *backend, StringView os_name) {
+    return backend && backend->nvidia && sv_eq(os_name, SV("windows")) ? countof(LIBRARIES) : 0;
+}
+const NvidiaLibrary *katago_library_at(isize i) { return i >= 0 && i < countof(LIBRARIES) ? &LIBRARIES[i] : NULL; }
+i64 katago_libraries_bytes(const KataGoBackend *backend, StringView os_name) {
+    i64 bytes = 0;
+    for (isize i = 0; i < katago_library_count(backend, os_name); ++i) bytes += LIBRARIES[i].size;
+    return bytes;
+}
+
+// "<archive>/bin/<name>.dll" -> "<name>.dll" (not the ".alt.dll" second build of one), "<archive>/LICENSE" -> the
+// library's licence file.
+bool katago_library_entry(const NvidiaLibrary *library, StringView entry, String *dest_name) {
+    StringView base = path_basename(entry);
+    StringView folder = path_basename(path_dirname(entry));
+    if (sv_eq(base, SV("LICENSE")) && sv_find_char(path_dirname(entry), '/') < 0) {
+        string_push_cstr(dest_name, library->license);
+        return true;
+    }
+    if (!sv_eq(folder, SV("bin")) || !sv_ends_with(base, SV(".dll")) || sv_ends_with(base, SV(".alt.dll"))) return false;
+    string_push(dest_name, base);
+    return true;
+}
 
 static const NetworkFamily FAMILIES[] = {
     { "b6c96", "6 blocks", "Tiny: very fast, weakest (5 MB)" },
@@ -238,6 +273,12 @@ InstallStatus installer_detect(StringView katago_dir, const KataGoBackend *backe
     String engine_dir = string_format(SV_FMT "/%s-%s", SV_ARG(katago_dir), os_platform_name(), backend->dir);
     String exe = path_join(string_sv(&engine_dir), sv(sv_eq(sv(os_platform_name()), SV("windows")) ? "katago.exe" : "katago"));
     s.engine = os_file_exists(string_sv(&exe));
+    s.libraries = true;
+    for (isize i = 0; i < katago_library_count(backend, sv(os_platform_name())); ++i) {
+        String probe = path_join(string_sv(&engine_dir), sv(LIBRARIES[i].probe));
+        s.libraries &= os_file_exists(string_sv(&probe));
+        string_free(&probe);
+    }
     String networks = path_join(katago_dir, SV("networks"));
     String human = path_join(string_sv(&networks), SV("human"));
     s.network = dir_has_network(string_sv(&networks));
@@ -317,6 +358,45 @@ static bool install_engine(Installer *in, StringView releases) {
     return ok;
 }
 
+static bool library_filter(void *user, StringView name, String *dest_name) { return katago_library_entry(user, name, dest_name); }
+
+// NVIDIA's libraries for the build, beside the engine: each archive is downloaded from NVIDIA, checked against
+// NVIDIA's SHA-256 and unpacked (its DLLs and licence only). One that is there already is left alone.
+static bool install_libraries(Installer *in) {
+    const InstallRequest *rq = &in->request;
+    String dir = string_format(SV_FMT "/%s-%s", SV_ARG(string_sv(&rq->katago_dir)), os_platform_name(), rq->backend->dir);
+    bool ok = true;
+    for (isize i = 0; ok && i < katago_library_count(rq->backend, sv(os_platform_name())) && !in->cancel; ++i) {
+        const NvidiaLibrary *lib = &LIBRARIES[i];
+        String probe = path_join(string_sv(&dir), sv(lib->probe));
+        bool there = os_file_exists(string_sv(&probe));
+        string_free(&probe);
+        if (there) continue;
+        String zip = path_join(string_sv(&rq->katago_dir), path_basename(sv(lib->url)));
+        String err = { 0 };
+        char hex[65] = "";
+        set_label(in, "Downloading NVIDIA %s", lib->label);
+        if (!http_download(sv(lib->url), string_sv(&zip), lib->size, on_progress, on_cancel, in, &err)) {
+            ok = fail(in, &err, lib->label);
+        } else {
+            set_label(in, "Checking NVIDIA %s", lib->label);
+            if (!sha256_file_hex(string_sv(&zip), hex) || strcmp(hex, lib->sha256) != 0) {
+                err = string_from(SV("the download does not match NVIDIA's checksum"));
+                ok = fail(in, &err, lib->label);
+            } else {
+                set_label(in, "Extracting NVIDIA %s", lib->label);
+                ZipStats stats;
+                if (!zip_extract_files(string_sv(&zip), string_sv(&dir), library_filter, (void *)lib, &stats, &err)) ok = fail(in, &err, lib->label);
+                else log_info("installer: NVIDIA %s: %d files, %.0f MB, into %s", lib->label, stats.files, (f64)stats.bytes / 1048576.0, string_cstr(&dir));
+            }
+            os_remove(string_sv(&zip));
+        }
+        string_free(&zip);
+    }
+    string_free(&dir);
+    return ok;
+}
+
 static bool download_network(Installer *in, StringView url, StringView dest, i64 size, const char *label) {
     if (os_file_exists(dest)) return true;
     set_label(in, "Downloading %s", label);
@@ -338,6 +418,7 @@ static i32 worker_main(void *arg) {
         }
     }
     if (ok && rq->engine && !in->cancel) ok = install_engine(in, string_sv(&releases));
+    if (ok && rq->libraries && !in->cancel) ok = install_libraries(in);
     if (ok && rq->networks && !in->cancel) {
         set_label(in, "Looking up networks on katagotraining.org");
         String html = { 0 };
@@ -387,12 +468,12 @@ static i32 worker_main(void *arg) {
     return 0;
 }
 
-void installer_start(Installer *in, StringView katago_dir, const KataGoBackend *backend, bool engine, u32 networks, bool human) {
+void installer_start(Installer *in, StringView katago_dir, const KataGoBackend *backend, bool engine, bool libraries, u32 networks, bool human) {
     if (in->started && in->state.running) return;
     if (in->started) installer_finish(in);
     *in = (Installer){ 0 };
     mutex_init(&in->lock);
-    in->request = (InstallRequest){ string_from(katago_dir), backend, engine, human, networks };
+    in->request = (InstallRequest){ string_from(katago_dir), backend, engine, human, networks, libraries };
     in->state.running = true;
     in->state.total = -1;
     snprintf(in->state.label, sizeof(in->state.label), "Starting");

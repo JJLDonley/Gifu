@@ -37,6 +37,7 @@ static void setup_body(Ui *ui, void *user) {
     bool running = st.running;
     if (!ui->setup_init) {   // preselect whatever is missing
         ui->setup_engine = !status.engine;
+        ui->setup_libraries = !status.libraries;
         ui->setup_networks = status.network ? 0 : katago_default_families();
         ui->setup_human = !status.human;
         ui->setup_init = true;
@@ -60,6 +61,17 @@ static void setup_body(Ui *ui, void *user) {
     ui_card_title(ui, tr(ui, "setup.downloads", "Downloads"));
     item_row(ui, 0, &ui->setup_engine, status.engine, tr(ui, "setup.engine", "KataGo engine"),
              tr(ui, "setup.engine_detail", "Latest release for the build above (~15-500 MB)"), running);
+    // The CUDA build does not start without NVIDIA's libraries, and KataGo's download has none.
+    i64 library_bytes = katago_libraries_bytes(backend, sv(os_platform_name()));
+    if (library_bytes > 0) {
+        StringView detail = arena_format(&ui->frame, SV_FMT " (~%.1f GB)",
+                                         SV_ARG(tr(ui, "setup.nvidia_detail", "cuBLAS, NVRTC and cuDNN, downloaded from NVIDIA and put beside KataGo. The CUDA build "
+                                                                              "does not start without them. It needs an NVIDIA graphics card")),
+                                         (f64)library_bytes / 1e9);
+        item_row(ui, 3, &ui->setup_libraries, status.libraries, tr(ui, "setup.nvidia", "NVIDIA libraries"), detail, running);
+    } else {
+        ui->setup_libraries = false;
+    }
     // Networks by size: the best-rated network of each family on katagotraining.org.
     ui_card_title(ui, tr(ui, "setup.networks", "Networks (by size)"));
     for (isize i = 0; i < katago_family_count(); ++i) {
@@ -114,14 +126,14 @@ static void setup_footer(Ui *ui, void *user) {
         return;   // (outside any CLAY body)
     }
     if (ui_button(ui, CLAY_ID("SetupClose"), tr(ui, "setup.close", "Close"), BUTTON_NORMAL, false, true)) ui_close_dialog(ui);
-    bool any = ui->setup_engine || ui->setup_networks || ui->setup_human;
+    bool any = ui->setup_engine || ui->setup_libraries || ui->setup_networks || ui->setup_human;
     if (ui_button(ui, CLAY_ID("SetupDownload"), tr(ui, "setup.download", "Download"), BUTTON_PRIMARY, false, any)) {
         String dir = app_katago_dir(ui->app);
         // Installing KataGo overwrites katago.exe and its DLLs: the running engines must
         // exit first (Windows keeps a running program's files locked). They start again
         // when the install ends, whether it worked or not (engine_setup_poll).
-        if (ui->setup_engine) app_stop_engines(ui->app);
-        installer_start(&ui->installer, string_sv(&dir), current_backend(ui), ui->setup_engine, ui->setup_networks, ui->setup_human);
+        if (ui->setup_engine || ui->setup_libraries) app_stop_engines(ui->app);
+        installer_start(&ui->installer, string_sv(&dir), current_backend(ui), ui->setup_engine, ui->setup_libraries, ui->setup_networks, ui->setup_human);
         ui->setup_reloaded = false;
         string_free(&dir);
     }

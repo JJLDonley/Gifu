@@ -63,6 +63,21 @@ bool os_read_file(StringView path, String *out) {
     return true;
 }
 
+bool os_read_file_range(StringView path, i64 offset, i64 size, String *out) {
+    string_clear(out);
+    if (offset < 0 || size < 0) return false;
+    wchar_t *wpath = os_utf8_to_wide(path);
+    FILE *f = _wfopen(wpath, L"rb");
+    free(wpath);
+    if (!f) return false;
+    string_reserve(out, (isize)size);
+    bool ok = _fseeki64(f, offset, SEEK_SET) == 0 && fread(out->data, 1, (usize)size, f) == (usize)size;
+    out->len = ok ? (isize)size : 0;
+    out->data[out->len] = '\0';
+    fclose(f);
+    return ok;
+}
+
 bool os_write_file(StringView path, StringView data) {
     wchar_t *wpath = os_utf8_to_wide(path);
     FILE *f = _wfopen(wpath, L"wb");

@@ -203,7 +203,8 @@ int headless_install(App *app) {
     const AppOptions *o = &app->options;
     StringView what = o->install;
     bool engine = sv_find(what, SV("engine")) >= 0, network = sv_find(what, SV("network")) >= 0, human = sv_find(what, SV("human")) >= 0;
-    if (sv_eq(what, SV("all"))) engine = network = human = true;
+    bool libraries = sv_find(what, SV("nvidia")) >= 0;   // NVIDIA's libraries for the CUDA build
+    if (sv_eq(what, SV("all"))) engine = network = human = libraries = true;
     // A network family by name (e.g. --install b28c512nbt,human) downloads that size.
     u32 networks = network ? katago_default_families() : 0;
     for (isize i = 0; i < katago_family_count(); ++i) {
@@ -221,7 +222,8 @@ int headless_install(App *app) {
            human ? "human-network" : "", backend->id);
     Installer *in = calloc(1, sizeof(Installer));
     if (!in) abort();
-    installer_start(in, string_sv(&dir), backend, engine, networks, human);
+    libraries = libraries && katago_library_count(backend, sv(os_platform_name())) > 0;
+    installer_start(in, string_sv(&dir), backend, engine, libraries, networks, human);
     char last_label[192] = "";
     f64 last_print = 0;
     for (;;) {
@@ -240,7 +242,7 @@ int headless_install(App *app) {
     installer_finish(in);
     free(in);
     InstallStatus st = installer_detect(string_sv(&dir), backend);
-    printf("%s: engine=%d network=%d human=%d%s%s\n", s.failed ? "FAILED" : "DONE", st.engine, st.network, st.human,
+    printf("%s: engine=%d libraries=%d network=%d human=%d%s%s\n", s.failed ? "FAILED" : "DONE", st.engine, st.libraries, st.network, st.human,
            s.failed ? " - " : "", s.failed ? s.error : "");
     string_free(&dir);
     return s.failed ? 1 : 0;

@@ -4,6 +4,8 @@
 #include "platform/os.h"
 #include "base/zip.h"
 
+#include <string.h>
+
 // Trimmed shape of https://api.github.com/repos/lightvector/KataGo/releases (newest first):
 // v1.18.2 is CUDA-only, v1.18.1 has OpenCL/Eigen, v1.15.0 carries the human SL network.
 static const char RELEASES[] =
@@ -136,7 +138,92 @@ static void test_zip(void) {
     string_free(&dest);
 }
 
+// A big archive is read piece by piece, and only the files asked for come out, where the filter says.
+static bool only_deflated(void *user, StringView name, String *dest_name) {
+    UNUSED(user);
+    if (!sv_ends_with(name, SV("deflated.txt"))) return false;
+    string_push(dest_name, SV("picked.txt"));
+    return true;
+}
+static bool escaping(void *user, StringView name, String *dest_name) {
+    UNUSED(user), UNUSED(name);
+    string_push(dest_name, SV("../outside.txt"));
+    return true;
+}
+
+static void test_zip_files(void) {
+    String zip = path_join(SV(GIFU_SOURCE_DIR), SV("tests/data/sample.zip"));
+    String dest = path_join(SV(GIFU_TEST_OUTPUT_DIR), SV("test-zip-files"));
+    os_remove_tree(string_sv(&dest));
+    ZipStats stats;
+    String err = { 0 }, text = { 0 }, part = { 0 };
+    bool ok = zip_extract_files(string_sv(&zip), string_sv(&dest), only_deflated, NULL, &stats, &err);
+    if (!ok) fprintf(stderr, "    %s\n", string_cstr(&err));
+    CHECK(ok);
+    CHECK_EQ(stats.files, 1);
+    String picked = path_join(string_sv(&dest), SV("picked.txt")), left = path_join(string_sv(&dest), SV("stored.txt"));
+    CHECK(os_read_file(string_sv(&picked), &text) && text.len == 2200 && sv_starts_with(string_sv(&text), SV("deflate me deflate me")));
+    CHECK(!os_file_exists(string_sv(&left)));
+    string_free(&err);
+    CHECK(!zip_extract_files(string_sv(&zip), string_sv(&dest), escaping, NULL, &stats, &err));
+    CHECK(sv_find(string_sv(&err), SV("escapes")) >= 0);
+    string_free(&err);
+    CHECK(!zip_extract_files(string_sv(&picked), string_sv(&dest), only_deflated, NULL, &stats, &err));   // not a zip
+    // A piece of a file, and no piece past its end.
+    CHECK(os_read_file_range(string_sv(&picked), 11, 10, &part) && sv_eq(string_sv(&part), SV("deflate me")));
+    CHECK(!os_read_file_range(string_sv(&picked), 2195, 10, &part));
+    CHECK(!os_read_file_range(string_sv(&left), 0, 1, &part));
+    string_free(&err), string_free(&text), string_free(&part), string_free(&picked), string_free(&left), string_free(&zip), string_free(&dest);
+}
+
+// NVIDIA's libraries for the CUDA build: which builds need them where, and what comes out of an archive.
+static void test_nvidia_libraries(void) {
+    const KataGoBackend *cuda = katago_backend_find(SV("cuda12.8-cudnn9.8.0")), *opencl = katago_backend_find(SV("opencl"));
+    CHECK(cuda && opencl);
+    CHECK_EQ(katago_library_count(cuda, SV("windows")), 3);
+    CHECK_EQ(katago_library_count(cuda, SV("linux")), 0);
+    CHECK_EQ(katago_library_count(opencl, SV("windows")), 0);
+    CHECK(katago_libraries_bytes(cuda, SV("windows")) > 1500000000 && katago_libraries_bytes(opencl, SV("windows")) == 0);
+    for (isize i = 0; i < katago_library_count(cuda, SV("windows")); ++i) {
+        const NvidiaLibrary *lib = katago_library_at(i);
+        CHECK(sv_starts_with(sv(lib->url), SV("https://developer.download.nvidia.com/compute/")) && sv_ends_with(sv(lib->url), SV(".zip")));
+        CHECK(strlen(lib->sha256) == 64 && lib->size > 100000000 && sv_ends_with(sv(lib->probe), SV(".dll")));
+    }
+    const NvidiaLibrary *lib = katago_library_at(0);
+    String name = { 0 };
+    CHECK(katago_library_entry(lib, SV("libcublas-windows-x86_64-12.8.3.14-archive/bin/cublas64_12.dll"), &name));
+    CHECK_SV(string_sv(&name), SV("cublas64_12.dll"));
+    string_clear(&name);
+    CHECK(katago_library_entry(lib, SV("libcublas-windows-x86_64-12.8.3.14-archive/LICENSE"), &name));
+    CHECK_SV(string_sv(&name), sv(lib->license));
+    string_clear(&name);
+    CHECK(!katago_library_entry(lib, SV("libcublas-windows-x86_64-12.8.3.14-archive/lib/x64/cublas.lib"), &name));
+    CHECK(!katago_library_entry(lib, SV("libcublas-windows-x86_64-12.8.3.14-archive/include/cublas.h"), &name));
+    CHECK(!katago_library_entry(lib, SV("cuda_nvrtc-windows-x86_64-12.8.61-archive/bin/nvrtc64_120_0.alt.dll"), &name));
+    CHECK(!katago_library_entry(lib, SV("archive/src/bin/LICENSE"), &name));
+    CHECK(name.len == 0);
+    string_free(&name);
+    // Installed = each library's own DLL is beside the engine.
+    String dir = path_join(SV(GIFU_TEST_OUTPUT_DIR), SV("test-nvidia"));
+    os_remove_tree(string_sv(&dir));
+    String engine = string_format(SV_FMT "/%s-cuda", SV_ARG(string_sv(&dir)), os_platform_name());
+    CHECK(os_make_dirs(string_sv(&engine)));
+    bool needed = katago_library_count(cuda, sv(os_platform_name())) > 0;
+    CHECK(installer_detect(string_sv(&dir), cuda).libraries == !needed);
+    CHECK(installer_detect(string_sv(&dir), opencl).libraries);
+    for (isize i = 0; i < katago_library_count(cuda, sv(os_platform_name())); ++i) {
+        String probe = path_join(string_sv(&engine), sv(katago_library_at(i)->probe));
+        CHECK(os_write_file(string_sv(&probe), SV("x")));
+        CHECK(installer_detect(string_sv(&dir), cuda).libraries == (i == 2));
+        string_free(&probe);
+    }
+    os_remove_tree(string_sv(&dir));
+    string_free(&engine), string_free(&dir);
+}
+
 void register_installer_tests(void) {
+    test_register("installer/zip_files", test_zip_files);
+    test_register("installer/nvidia_libraries", test_nvidia_libraries);
     test_register("installer/pick_engine", test_pick_engine);
     test_register("installer/pick_human", test_pick_human);
     test_register("installer/strongest_network", test_strongest_network);

@@ -210,6 +210,7 @@ typedef struct Ui {
     Installer installer;
     bool setup_init, setup_reloaded;
     bool setup_engine, setup_human;
+    bool setup_libraries;   // NVIDIA's libraries for the chosen build
     u32 setup_networks;   // network families to download (bit i: katago_family_at(i))
 
     // Comment editor state.
