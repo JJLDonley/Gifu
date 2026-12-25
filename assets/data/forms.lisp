@@ -44,9 +44,10 @@
   (section settings.engine :fallback Engine
     (choice engine :source engines :dropdown :label settings.engine_profile :fallback "Engine profile")
     (choice engine2 :source engines :dropdown :label settings.engine2 :fallback "Second engine (compare / matches)")
-    ;; KataGo · Remote (engines.kv): the address of a KataGo that answers over a WebSocket.
-    (text katago.remote_url :when "engine=katago-remote|engine2=katago-remote|ai.engine=katago-remote" :secret
-          :placeholder "wss://..." :label settings.remote_url :fallback "Remote address")
+    ;; KataGo · Remote is not offered for now (engines.kv says why): its address field is off with it,
+    ;; so a setting saved while it was offered cannot bring the field back.
+    ;; (text katago.remote_url :when "engine=katago-remote|engine2=katago-remote|ai.engine=katago-remote" :secret
+    ;;       :placeholder "wss://..." :label settings.remote_url :fallback "Remote address")
     (number engine.max_processes :min 1 :max 4 :step 1 :format "%.0f" :label settings.max_processes :fallback "KataGo processes at once (GPU memory)"))
   ;; KataGo launch settings (-override-config); 0 keeps the value from the engine's .cfg file.
   (section settings.katago :fallback KataGo
