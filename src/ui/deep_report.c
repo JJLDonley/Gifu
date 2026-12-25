@@ -1044,6 +1044,10 @@ static void body(Ui *ui, void *user) {
     // The cards are part of that height: the window keeps its size with and without a review.
     f32 page_h = fminf(ui_px(ui, 560), (f32)GetScreenHeight() * 0.64f);
     if (review) page_h -= review_report_cards_height(ui);
+    if (ui->app->options.window.len) {   // a window of its own: the page takes what is left of it (last frame's place)
+        Clay_ElementData page = Clay_GetElementData(from_review || review_only(tab) ? CLAY_ID("ReviewPage") : CLAY_ID("DeepPage"));
+        if (page.found) page_h = fmaxf((f32)GetScreenHeight() - page.boundingBox.y - ui_px(ui, 16), ui_px(ui, 200));
+    }
     d->page_h = page_h;
     if (from_review || review_only(tab)) {
         CLAY({ .id = CLAY_ID("ReviewPage"),
@@ -1106,7 +1110,7 @@ static void body(Ui *ui, void *user) {
     }
 }
 
-void deep_report_dialog(Ui *ui) {
+static DeepReport *report_data(Ui *ui) {
     DeepReport *d = arena_new(&ui->frame, DeepReport);
     d->ui = ui;
     d->line = arena_new_array(&ui->frame, GameNode *, DEEP_MAX_LINE);
@@ -1120,7 +1124,21 @@ void deep_report_dialog(Ui *ui) {
         d->has_probs[i] = text.len && rank_probs_parse(text, d->probs[i]);
         d->prob_moves += d->has_probs[i];
     }
-    ui_modal_shell(ui, tr(ui, "report.deep_title", "Deep report"), 940, body, NULL, d);
+    return d;
+}
+
+void deep_report_dialog(Ui *ui) { ui_modal_shell(ui, tr(ui, "report.deep_title", "Deep report"), 940, body, NULL, report_data(ui)); }
+
+// The report as the whole of a window of its own (app/window_link.h): the same body, filling the window.
+void deep_report_window(Ui *ui) {
+    f32 sw = (f32)GetScreenWidth(), sh = (f32)GetScreenHeight();
+    ui->modal_width = sw;
+    CLAY({ .id = CLAY_ID("ReportWindow"),
+           .layout = { .sizing = { CLAY_SIZING_FIXED(sw), CLAY_SIZING_FIXED(sh) }, .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                       .padding = { ui_u16(ui, 20), ui_u16(ui, 20), ui_u16(ui, 14), ui_u16(ui, 16) }, .childGap = ui_u16(ui, 14) },
+           .backgroundColor = color_to_clay(ui->theme->colors.surface) }) {
+        body(ui, report_data(ui));
+    }
 }
 
 // ---- Style ------------------------------------------------------------------------------------------

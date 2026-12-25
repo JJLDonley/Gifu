@@ -325,6 +325,7 @@ void ui_label_rows(Ui *ui, StringView text, FontRole role, f32 size, Color color
 f32 ui_modal_inner(const Ui *ui);
 void ui_stone_dot(Ui *ui, Stone color);   // small stone marker (panels.c)
 void deep_report_dialog(Ui *ui);          // deep_report.c
+void deep_report_window(Ui *ui);          // deep_report.c: the report as a whole window (`gifu --window report`)
 // A game review being made: "Reviewing 87 / 194 · 2:13", then its last steps by name (empty when none is). review_report.c
 StringView ui_review_progress_text(Ui *ui);
 void profile_dialog_body(Ui *ui, void *user);   // deep_report.c: the user's profile

@@ -1,4 +1,5 @@
 #include "ui/ui.h"
+#include "app/window_link.h"
 #include "base/console.h"
 #include "platform/os.h"
 
@@ -142,6 +143,13 @@ static void cmd_profile(void *c) {
 }
 static bool profile_shown(const void *c) { return ((const Ui *)c)->dialog == UI_DIALOG_PROFILE; }
 static bool deep_report_shown(const void *c) { return ((const Ui *)c)->dialog == UI_DIALOG_REPORT; }
+// The report in a window of its own (a process of its own, app/window_link.h); again closes it.
+static void cmd_report_window(void *c) {
+    Ui *ui = UI(c);
+    if (ui->dialog == UI_DIALOG_REPORT) ui_close_dialog(ui);
+    app_report_window_toggle(ui->app);
+}
+static bool report_window_shown(const void *c) { return app_report_window_open(((const Ui *)c)->app); }
 static bool deep_report_allowed(const void *c) { return !app_eval_hidden(((const Ui *)c)->app); }
 static void cmd_game_info(void *c) {
     if (UI(c)->dialog != UI_DIALOG_GAME_INFO) app_game_info_load(UI(c)->app);   // fresh copy of the SGF root
@@ -216,6 +224,7 @@ static void register_ui_commands(Ui *ui) {
         { "view.theme_editor", "Edit theme…", "Theme", cmd_theme_editor, NULL, theme_editor_shown, ui },
         { "view.layout_editor", "Customize layout…", "Layout", cmd_layout_editor, NULL, layout_editor_shown, ui },
         { "analysis.report", "Deep report", "Deep report", cmd_deep_report, deep_report_allowed, deep_report_shown, ui },
+        { "analysis.report_window", "Deep report in its own window", "Report window", cmd_report_window, deep_report_allowed, report_window_shown, ui },
         { "analysis.profile", "My profile…", "Profile", cmd_profile, NULL, profile_shown, ui },
         { "engine.setup", "Download engines…", "Setup", cmd_setup, NULL, NULL, ui },
         { "engine.custom", "Custom engines…", "Custom", cmd_custom_engines, NULL, NULL, ui },
@@ -370,7 +379,7 @@ bool ui_init(Ui *ui, App *app) {
     // First run: no usable engine -> offer the downloads right away.
     bool any_engine = false;
     vec_foreach(EngineProfile, p, &app->engine_profiles) any_engine |= engine_profile_available(p);
-    if (!any_engine && !sv_eq(app->options.engine, SV("none"))) ui->dialog = UI_DIALOG_SETUP;
+    if (!any_engine && !sv_eq(app->options.engine, SV("none")) && !app->options.window.len) ui->dialog = UI_DIALOG_SETUP;
     return true;
 }
 
@@ -700,7 +709,13 @@ static void follow_game_layout(Ui *ui) {
 void ui_frame(Ui *ui) {
     arena_reset(&ui->frame);
     ui->number_frame++;
-    follow_game_layout(ui);
+    bool window = ui->app->options.window.len > 0;   // a window of the app in a process of its own (app/window_link.h)
+    if (window) {   // the theme is the app's: it sends its settings
+        isize theme = themes_find(&ui->themes, string_sv(&ui->app->config.theme));
+        if (theme >= 0 && theme != ui->theme_index) ui_apply_theme(ui, theme);
+    } else {
+        follow_game_layout(ui);
+    }
     anim_begin_frame(&ui->anim, GetFrameTime());
     // Effective scale = user preference x monitor content scale (150% / 200%
     // displays). Glyphs are rasterized at the final pixel size, so text stays
@@ -708,7 +723,7 @@ void ui_frame(Ui *ui) {
     Vector2 dpi = GetWindowScaleDPI();
     f32 dpi_scale = CLAMP(dpi.x, 1.0f, 4.0f);
     f32 scale = ui->app->config.ui_scale * dpi_scale;
-    if (ui->app->config.ui_scale_with_window) {
+    if (ui->app->config.ui_scale_with_window && !window) {   // (a window of its own is sized for its content)
         // Smaller windows get a smaller interface (and larger ones a larger one), measured
         // against the default 1400x900 window in logical pixels. Steps of 0.05, so dragging
         // the window edge does not re-measure every text each frame.
@@ -741,9 +756,9 @@ void ui_frame(Ui *ui) {
     ui->focus_claimed = false;
 
     f64 T0 = os_time_seconds();   // section times, logged when the frame is slow (see the end)
-    handle_drops(ui);
+    if (!window) handle_drops(ui);
     handle_keys(ui);
-    sync_window(ui);
+    if (!window) sync_window(ui);
     f64 T1 = os_time_seconds();
 
     Clay_SetLayoutDimensions((Clay_Dimensions){ (f32)GetScreenWidth(), (f32)GetScreenHeight() });
@@ -760,12 +775,14 @@ void ui_frame(Ui *ui) {
     Clay_RenderCommandArray commands = Clay_EndLayout();
     f64 T3 = os_time_seconds();
     if (!ui->focus_claimed) ui->focus_id = 0;   // focused input disappeared
-    board_view_handle_input(ui);
+    if (!window) board_view_handle_input(ui);
     if (ui->mouse_released) ui->active_id = 0;
-    board_view_prepare(ui);   // render-texture work must happen outside BeginDrawing
-    engine_setup_poll(ui);
+    if (!window) {
+        board_view_prepare(ui);   // render-texture work must happen outside BeginDrawing
+        engine_setup_poll(ui);
+        update_dialog_poll(ui);
+    }
     custom_engines_poll(ui);
-    update_dialog_poll(ui);
 
     f64 T4 = os_time_seconds();
     BeginDrawing();
@@ -773,7 +790,7 @@ void ui_frame(Ui *ui) {
     clay_render(commands, ui->fonts);
     f64 T5 = os_time_seconds();
     EndDrawing();
-    update_title(ui);
+    if (!window) update_title(ui);
     f64 T6 = os_time_seconds();
     static f64 last_report;
     if (T6 - T0 > 0.25 && T6 - last_report > 1.0) {   // a freeze: where the time went (at most once a second)

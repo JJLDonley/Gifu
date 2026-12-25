@@ -1030,6 +1030,10 @@ void layout_free(Ui *ui) {
 
 void layout_build(Ui *ui) {
     ui->pointer_over_menu = false;
+    if (ui->app->options.window.len) {   // a window of the app in a process of its own: that window and nothing else
+        deep_report_window(ui);
+        return;
+    }
     // Hot reload: re-read the layout when its file changes (checked twice a second).
     if (os_time_seconds() - ui->layout_checked > 0.5) {
         ui->layout_checked = os_time_seconds();

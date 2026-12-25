@@ -118,6 +118,10 @@ void config_init_defaults(Config *config, StringView path);
 // Missing file is not an error (defaults are kept).
 bool config_load(Config *config, String *error);
 NODISCARD bool config_save(const Config *config);
+// The settings as config.kv's text, and settings read from such text (any number of "key = value" lines):
+// how a window in a process of its own gets them and sends its changes back (app/window_link.h).
+void config_write_text(const Config *config, String *text);
+void config_apply_text(Config *config, StringView text);
 void config_free(Config *config);
 
 // ---- Field access (used by the data-driven settings dialog) -----------------------------

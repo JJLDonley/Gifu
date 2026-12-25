@@ -222,13 +222,8 @@ static void migrate_json(Config *config) {
     string_free(&json_path_str);
 }
 
-bool config_load(Config *config, String *error) {
-    UNUSED(error);
-    KvFile kv = { 0 };
-    if (!kv_load(&kv, string_sv(&config->path))) {   // no config.kv yet
-        migrate_json(config);
-        return true;
-    }
+static void apply_entries(Config *config, const KvFile *kv_file) {
+    KvFile kv = *kv_file;
     vec_foreach(KvEntry, e, &kv.entries) {
         const ConfigField *f = config_field(e->key);
         if (!f && sv_eq(e->key, SV("updates.channel"))) continue;   // retired: saved by 0.1.0-alpha.1 without the user choosing
@@ -255,11 +250,28 @@ bool config_load(Config *config, String *error) {
                 break;
         }
     }
+}
+
+bool config_load(Config *config, String *error) {
+    UNUSED(error);
+    KvFile kv = { 0 };
+    if (!kv_load(&kv, string_sv(&config->path))) {   // no config.kv yet
+        migrate_json(config);
+        return true;
+    }
+    apply_entries(config, &kv);
     kv_free(&kv);
     return true;
 }
 
-bool config_save(const Config *config) {
+void config_apply_text(Config *config, StringView text) {
+    KvFile kv = { 0 };
+    kv_parse(&kv, text);
+    apply_entries(config, &kv);
+    kv_free(&kv);
+}
+
+void config_write_text(const Config *config, String *text) {
     String out = string_from(SV("# Gifu settings (written by the app; edit while it is closed).\n"
                                 "# Keymap, engines, layout and themes overrides live next to this file:\n"
                                 "# keymap.kv, engines.kv, layout.lisp, themes/*.theme\n"));
@@ -284,6 +296,13 @@ bool config_save(const Config *config) {
             case CONFIG_FLOAT: string_pushf(&out, "%s = %g\n", f->key, round(config_get_number(config, f) * 1000.0) / 1000.0); break;
         }
     }
+    string_push(text, string_sv(&out));
+    string_free(&out);
+}
+
+bool config_save(const Config *config) {
+    String out = { 0 };
+    config_write_text(config, &out);
     os_make_dirs(path_dirname(string_sv(&config->path)));
     bool ok = os_write_file(string_sv(&config->path), string_sv(&out));
     string_free(&out);

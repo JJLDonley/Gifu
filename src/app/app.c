@@ -2,6 +2,7 @@
 #include "app/ai_style.h"
 #include "app/custom_engines.h"
 #include "app/updater.h"
+#include "app/window_link.h"
 
 #include "platform/file_dialog.h"
 #include "core/sgf_analysis.h"
@@ -313,10 +314,15 @@ void app_set_eval_source(App *app, EvalSource source) {
 
 // ---- Whole-game analysis ------------------------------------------------------------------
 
-bool app_game_analysis_running(const App *app) { return app->batch_running || app->flash_running || app->review_job != NULL; }
+bool app_game_analysis_running(const App *app) {
+    if (app->window_state) return app->window_state->analysing;
+    return app->batch_running || app->flash_running || app->review_job != NULL;
+}
 
 void app_game_analysis_progress(const App *app, isize *done, isize *total) {
-    if (app->review_job) {   // positions KataGo has searched: the empty board and one after every move
+    if (app->window_state) {
+        *done = (isize)app->window_state->done, *total = (isize)app->window_state->total;
+    } else if (app->review_job) {   // positions KataGo has searched: the empty board and one after every move
         *total = app->review_job_moves + 1;
         *done = MIN((isize)review_job_positions(app->review_job), *total);
     } else if (app->flash_running) {
@@ -821,6 +827,10 @@ static void review_update(App *app) {
 }
 
 bool app_review_progress(const App *app, ReviewStage *stage, f64 *seconds) {
+    if (app->window_state) {
+        *stage = (ReviewStage)app->window_state->review_stage, *seconds = app->window_state->review_seconds;
+        return app->window_state->reviewing;
+    }
     if (!app->review_job) return false;
     *stage = review_job_stage(app->review_job);
     *seconds = review_job_seconds(app->review_job);
@@ -829,6 +839,7 @@ bool app_review_progress(const App *app, ReviewStage *stage, f64 *seconds) {
 
 // KataGo answers the human SL network's questions in one go, before the first search or after the last.
 bool app_review_profiling(const App *app) {
+    if (app->window_state) return app->window_state->review_profiling;
     if (!app->review_job || review_job_stage(app->review_job) != REVIEW_STAGE_ANALYSE) return false;
     i32 searched = review_job_positions(app->review_job);
     return searched > app->review_job_moves || (searched == 0 && review_job_profiled(app->review_job) > 0);
@@ -1101,6 +1112,10 @@ void app_rank_start(App *app) {
 }
 
 bool app_rank_progress(const App *app, i32 *done, i32 *total) {
+    if (app->window_state) {
+        *done = app->window_state->rank_done, *total = app->window_state->rank_total;
+        return app->window_state->ranking;
+    }
     if (!app->rank_job && !app->rank_batch) return false;
     const RankProgress *p = app->rank_batch ? rank_batch_progress(app->rank_batch) : rank_estimator_progress(app->rank_job);
     *done = p->done;
@@ -1499,6 +1514,11 @@ void app_update(App *app) {
         game_tree_free(app->retired_tree);
         app->retired_tree = NULL;
     }
+    if (app->options.window.len) {   // a window of the app: it only follows what the app sends
+        window_client_update(app);
+        return;
+    }
+    window_host_update(app);
     autosave_update(app);
     app_sync_update(app);
     app_updates_update(app);
@@ -1910,7 +1930,12 @@ MoveError app_play(App *app, Point point) {
     return err;
 }
 
-void app_goto(App *app, GameNode *node) { game_tree_goto(app->tree, node); }
+void app_goto(App *app, GameNode *node) {
+    if (app->options.window.len) window_client_goto(app, node);   // the app moves, and says where it is
+    else game_tree_goto(app->tree, node);
+}
+
+void app_view_set_game(App *app, GameTree *tree) { replace_tree(app, tree); }
 
 // ---- Game info (root SGF properties) ------------------------------------------------------
 
@@ -2246,7 +2271,10 @@ static void cmd_game_analysis(void *c) {
 }
 static bool batch_running(const void *c) { return app_game_analysis_running(CAPP(c)); }
 // While the review's KataGo runs in the main engine's place the command still stops it.
-static bool can_game_analysis(const void *c) { return CAPP(c)->main.engine != NULL || CAPP(c)->review_job != NULL; }
+static bool can_game_analysis(const void *c) {
+    if (CAPP(c)->window_state) return CAPP(c)->window_state->can_analyze;
+    return CAPP(c)->main.engine != NULL || CAPP(c)->review_job != NULL;
+}
 
 static void cmd_second_engine(void *c) { app_second_engine(APP(c), APP(c)->second.engine == NULL); }
 static bool second_running(const void *c) { return CAPP(c)->second.engine != NULL; }
@@ -2428,7 +2456,7 @@ bool app_init(App *app, const AppOptions *options) {
         string_free(&app->root_dir);
         app->root_dir = path_join(string_sv(&base), SV("Gifu"));
         string_free(&base);
-        if (!options->screenshot.len) migrate_old_dir(string_sv(&app->root_dir));
+        if (!options->screenshot.len && !options->window.len) migrate_old_dir(string_sv(&app->root_dir));
         String katago = path_join(string_sv(&app->root_dir), SV("katago"));
         os_make_dirs(string_sv(&katago));
         string_free(&katago);
@@ -2441,14 +2469,15 @@ bool app_init(App *app, const AppOptions *options) {
         app->assets_dir = path_join(string_sv(&app->root_dir), SV("assets"));
     }
     app->config_dir = options->portable ? string_from(string_sv(&app->exe_dir)) : os_config_dir();
-    if (!options->portable && !options->screenshot.len) migrate_old_dir(string_sv(&app->config_dir));   // test screenshots leave user folders alone
-    if (!options->screenshot.len) {   // <config_dir>/gifu.log: the Windows build has no console (test screenshots keep the user's)
+    bool window = options->window.len > 0;   // a window of a running Gifu: a view, it leaves every file alone
+    if (!options->portable && !options->screenshot.len && !window) migrate_old_dir(string_sv(&app->config_dir));   // test screenshots leave user folders alone
+    if (!options->screenshot.len && !window) {   // <config_dir>/gifu.log: the Windows build has no console (test screenshots keep the user's)
         os_make_dirs(string_sv(&app->config_dir));
         String log_path = path_join(string_sv(&app->config_dir), SV("gifu.log"));
         if (!log_open_file(string_cstr(&log_path))) log_warn("cannot write %s", string_cstr(&log_path));
         string_free(&log_path);
     }
-    updater_cleanup(string_sv(&app->exe_dir), options->updated_from);   // what a previous update left behind
+    if (!window) updater_cleanup(string_sv(&app->exe_dir), options->updated_from);   // what a previous update left behind
     log_info("root %s, assets %s, config %s", string_cstr(&app->root_dir), string_cstr(&app->assets_dir),
              string_cstr(&app->config_dir));
 
@@ -2501,6 +2530,7 @@ bool app_init(App *app, const AppOptions *options) {
     command_registry_init(&app->commands, app);
     command_register_all(&app->commands, APP_COMMANDS, countof(APP_COMMANDS));
     app_edit_register_commands(app);
+    if (window) window_client_attach(app);
 
     app->tree = game_tree_new(19, 19, 7.5);
     if (options->sgf_path.len) app_open_sgf(app, options->sgf_path);
@@ -2520,12 +2550,14 @@ bool app_init(App *app, const AppOptions *options) {
 
     app->analysis_enabled = app->config.analyze_on_start;
     app_apply_loss_limits(app);
+    if (window) return true;   // no engine, no update check
     if (!options->headless) start_engine(app);
     app_updates_init(app);
     return true;
 }
 
 void app_shutdown(App *app) {
+    window_host_stop(app);
     app_sync_stop(app);
     app_updates_shutdown(app);
     profile_builder_destroy(app->profile_builder);
@@ -2533,7 +2565,7 @@ void app_shutdown(App *app) {
     profile_data_free(&app->profile);
     vec_free(&app->undo);
     vec_free(&app->redo);
-    bool headless_run = app->options.screenshot.len > 0 || app->options.headless;
+    bool headless_run = app->options.screenshot.len > 0 || app->options.headless || app->options.window.len > 0;
     if (app->config.sgf_autosave && !headless_run && app->tree->revision != app->autosaved_revision &&
         (app->tree->root->first_child || app->dirty)) {
         autosave_now(app);   // nothing is lost on exit
@@ -2551,7 +2583,7 @@ void app_shutdown(App *app) {
     line_channel_wait_reapers(5000);   // engines are stopped in the background: let them finish
     game_tree_free(app->retired_tree);
     app->retired_tree = NULL;
-    bool read_only = app->options.screenshot.len > 0 || app->options.headless;   // automated runs never touch user config
+    bool read_only = app->options.screenshot.len > 0 || app->options.headless || app->options.window.len > 0;   // automated runs and windows never touch user config
     if (!read_only && !config_save(&app->config)) log_warn("config not saved");
     game_tree_free(app->tree);
     config_free(&app->config);

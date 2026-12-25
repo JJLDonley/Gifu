@@ -18,6 +18,13 @@ int platform_compare_strings(const void *a, const void *b) {
     return strcmp(string_cstr(x), string_cstr(y));
 }
 
+// ---- View only -----------------------------------------------------------------
+
+static bool g_view_only;
+
+void os_set_view_only(void) { g_view_only = true; }
+bool os_view_only(void) { return g_view_only; }
+
 // ---- Paths (shared) ------------------------------------------------------------
 
 static bool is_separator(char c) { return c == '/' || c == '\\'; }

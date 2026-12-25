@@ -156,6 +156,7 @@ add_library(gifu_core STATIC
     src/app/app_updates.c
     src/app/profile_builder.c
     src/app/review_job.c
+    src/app/window_lines.c
     src/app/ai_style.c
     src/app/app_edit.c)
 # The platform layer (src/platform/platform.h): portable parts plus one file per system.
@@ -188,6 +189,7 @@ gifu_warnings(gifu_core)
 add_executable(gifu
     src/main.c
     src/app/app.c
+    src/app/window_link.c
     src/app/headless.c
     src/ui/font_cache.c
     src/ui/theme.c
@@ -298,6 +300,7 @@ if(GIFU_BUILD_TESTS AND EXISTS ${CMAKE_SOURCE_DIR}/tests/test_main.c)
     tests/test_style.c
     tests/test_review.c
     tests/test_remote.c
+    tests/test_window_link.c
     tests/test_platform.c
     tests/test_move_edit.c
         src/ui/theme.c

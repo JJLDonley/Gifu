@@ -79,6 +79,7 @@ bool os_read_file_range(StringView path, i64 offset, i64 size, String *out) {
 }
 
 bool os_write_file(StringView path, StringView data) {
+    if (os_view_only()) return false;
     wchar_t *wpath = os_utf8_to_wide(path);
     FILE *f = _wfopen(wpath, L"wb");
     free(wpath);
@@ -113,6 +114,7 @@ i64 os_file_size(StringView path) {
 }
 
 bool os_rename(StringView from, StringView to) {
+    if (os_view_only()) return false;
     wchar_t *a = os_utf8_to_wide(from), *b = os_utf8_to_wide(to);
     BOOL ok = MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED);
     free(a);
@@ -121,6 +123,7 @@ bool os_rename(StringView from, StringView to) {
 }
 
 bool os_remove(StringView path) {
+    if (os_view_only()) return false;
     wchar_t *w = os_utf8_to_wide(path);
     BOOL ok = DeleteFileW(w);
     free(w);
@@ -128,6 +131,7 @@ bool os_remove(StringView path) {
 }
 
 bool os_remove_dir(StringView path) {
+    if (os_view_only()) return false;
     wchar_t *w = os_utf8_to_wide(path);
     BOOL ok = RemoveDirectoryW(w);
     free(w);
@@ -135,6 +139,7 @@ bool os_remove_dir(StringView path) {
 }
 
 bool os_set_executable(StringView path) {
+    if (os_view_only()) return false;
     UNUSED(path);
     return true;
 }
@@ -148,6 +153,7 @@ bool os_dir_exists(StringView path) {
 
 bool os_make_dirs(StringView path) {
     if (os_dir_exists(path)) return true;
+    if (os_view_only()) return false;
     StringView parent = path_dirname(path);
     if (parent.len > 0 && parent.len < path.len && !sv_eq(parent, path)) os_make_dirs(parent);
     wchar_t *wpath = os_utf8_to_wide(path);
@@ -237,6 +243,7 @@ bool os_wait_process_exit(i64 pid, i32 timeout_ms) {
 }
 
 bool os_spawn_detached(StringView program, const StringView *args, isize count) {
+    if (os_view_only()) return false;
     String cmd = string_format("\"" SV_FMT "\"", SV_ARG(program));
     for (isize i = 0; i < count; ++i) string_pushf(&cmd, " \"" SV_FMT "\"", SV_ARG(args[i]));
     wchar_t *w = os_utf8_to_wide(string_sv(&cmd));
@@ -369,6 +376,10 @@ static BOOL CALLBACK create_job(PINIT_ONCE once, PVOID param, PVOID *context) {
 }
 
 Process *process_spawn(const ProcessSpec *original, String *error) {
+    if (os_view_only()) {
+        if (error) *error = string_from(SV("a view-only window starts no program"));
+        return NULL;
+    }
     InitOnceExecuteOnce(&g_job_once, create_job, NULL, NULL);
     StringView storage[64];
     ProcessSpec flat = platform_apply_launcher(original, storage, countof(storage));

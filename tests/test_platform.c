@@ -59,6 +59,24 @@ int platform_child_main(const char *mode) {
         for (;;) os_sleep_ms(100);
     }
 #endif
+    if (strcmp(mode, "view-only") == 0) {   // a view-only process: what it then tries, and how each attempt went (1 = it worked)
+        String dir = os_executable_dir();
+        String file = path_join(string_sv(&dir), SV("view_only_probe.txt")), folder = path_join(string_sv(&dir), SV("view_only_probe_dir"));
+        String exe = path_join(string_sv(&dir), SV("gifu_tests"));
+        string_push_cstr(&exe, os_executable_suffix());
+        os_set_view_only();
+        StringView args[] = { SV("--platform-child"), SV("exit-zero") };
+        ProcessSpec spec = { string_sv(&exe), args, countof(args), SV(""), NULL, 0 };
+        String err = { 0 };
+        Process *p = process_spawn(&spec, &err);
+        printf("%d %d %d %d %d\n", os_write_file(string_sv(&file), SV("x")), os_make_dirs(string_sv(&folder)), p != NULL,
+               os_spawn_detached(string_sv(&exe), args, countof(args)), os_remove(string_sv(&exe)));
+        fflush(stdout);
+        if (p) process_destroy(p);
+        string_free(&err), string_free(&exe), string_free(&folder), string_free(&file), string_free(&dir);
+        return 0;
+    }
+    if (strcmp(mode, "exit-zero") == 0) return 0;
     if (strcmp(mode, "echo") == 0) {   // one line from stdin back to stdout, upper-cased; exit code 3
         char line[256];
         if (!fgets(line, sizeof(line), stdin)) return 1;
@@ -238,6 +256,31 @@ static void test_kill_stops_descendants(void) {
 }
 #endif
 
+// A window of the app in a process of its own is view only (os_set_view_only): it cannot write a file, make a
+// folder, remove a file or start a program, by pipes or detached.
+static void test_view_only(void) {
+    String exe = self_program();
+    String dir = os_executable_dir();
+    String file = path_join(string_sv(&dir), SV("view_only_probe.txt")), folder = path_join(string_sv(&dir), SV("view_only_probe_dir"));
+    StringView args[] = { SV("--platform-child"), SV("view-only") };
+    ProcessSpec spec = { string_sv(&exe), args, countof(args), SV(""), NULL, 0 };
+    Process *p = process_spawn(&spec, NULL);
+    CHECK(p != NULL);
+    if (p) {
+        String line = read_line(p);
+        while (line.len && (line.data[line.len - 1] == '\r' || line.data[line.len - 1] == ' ')) line.data[--line.len] = '\0';
+        CHECK_SV(string_sv(&line), SV("0 0 0 0 0"));
+        i32 code = -1;
+        CHECK(process_wait(p, 5000, &code) && code == 0);
+        process_destroy(p);
+        string_free(&line);
+    }
+    CHECK(!os_file_exists(string_sv(&file)) && !os_dir_exists(string_sv(&folder)));
+    CHECK(os_file_exists(string_sv(&exe)));
+    CHECK(!os_view_only());   // this process is not
+    string_free(&file), string_free(&folder), string_free(&dir), string_free(&exe);
+}
+
 typedef struct Counter {
     Mutex lock;
     i32 value;
@@ -279,6 +322,7 @@ void register_platform_tests(void) {
     test_register("platform/paths", test_paths);
     test_register("platform/files", test_files);
     test_register("platform/processes", test_processes);
+    test_register("platform/view_only", test_view_only);
 #ifndef _WIN32
     test_register("platform/children_share_no_pipes", test_children_share_no_pipes);
     test_register("platform/termination_stops_children", test_termination_stops_children);

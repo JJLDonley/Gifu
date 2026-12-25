@@ -51,6 +51,7 @@ bool command_execute(CommandRegistry *registry, StringView id) {
         return false;
     }
     if (!command_is_enabled(registry, cmd)) return false;
+    if (registry->intercept && registry->intercept(registry->context, id)) return true;
     cmd->run(context_for(registry, cmd));
     return true;
 }

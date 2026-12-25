@@ -25,6 +25,9 @@ typedef struct CommandDef {
 typedef struct CommandRegistry {
     Vec(CommandDef) commands;
     void *context;
+    // A window of the app in a process of its own (app/window_link.h) runs no command itself: true means
+    // the command was taken care of (asked of the app, or dropped). NULL: commands run here.
+    bool (*intercept)(void *context, StringView id);
 } CommandRegistry;
 
 void command_registry_init(CommandRegistry *registry, void *context);

@@ -33,6 +33,12 @@ bool os_make_dirs(StringView path);
 // Lists entry names (not full paths) in `dir`, sorted. Returns false if missing.
 bool os_list_dir(StringView dir, StringVec *out_names);
 
+// For a run of this program that only shows something (a window of the app in a process of its own,
+// app/window_link.h): from this call on, the run writes, renames and removes no file, makes no folder and
+// starts no program. Those calls fail. There is no way back.
+void os_set_view_only(void);
+bool os_view_only(void);
+
 f64 os_time_seconds(void);   // monotonic
 // For a run of this program that is a link between two others (engine/katago_remote.h): stdin and stdout
 // carry lines untouched (no text translation), and a reader that has gone away ends a write, not the program.

@@ -10,6 +10,7 @@
 #include "platform/os.h"
 #include "platform/screen_capture.h"
 #include "ui/ui.h"
+#include "app/window_link.h"
 #include "ui/area_select.h"
 
 #include <stdio.h>
@@ -90,6 +91,10 @@ static bool parse_args(int argc, char **argv, AppOptions *opts) {
             opts->press[opts->press_count++] = sv(argv[++i]);
         }
         else if (sv_eq(a, SV("--state-log")) && has_value) opts->state_log = sv(argv[++i]);
+        else if (sv_eq(a, SV("--window")) && has_value) {   // started by a running Gifu (app/window_link.h)
+            opts->window = sv(argv[++i]), opts->engine = SV("none");
+            if (!sv_eq(opts->window, SV("report"))) return false;
+        }
         else if (sv_eq(a, SV("--verbose"))) log_set_level(LOG_LEVEL_DEBUG);
         else if (sv_eq(a, SV("--help")) || sv_eq(a, SV("-h"))) return false;
         else if (!sv_starts_with(a, SV("--"))) opts->sgf_path = a;
@@ -140,6 +145,14 @@ int main(int argc, char **argv) {
     }
     // The helper that holds the connection to a remote KataGo (engine/katago_remote.h): nothing of the app is started.
     if (argc == 2 && strcmp(argv[1], "--remote-katago") == 0) return katago_remote_bridge_main();
+    // A window of a running Gifu: a view from its first step on. It reads what the app sends, and it writes no
+    // file and starts no program.
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--window") != 0) continue;
+        window_client_begin();
+        os_set_view_only();
+        break;
+    }
     AppOptions options = { .screenshot_delay = 1.0 };
     if (!parse_args(argc, argv, &options)) {
         usage();
@@ -166,15 +179,19 @@ int main(int argc, char **argv) {
     if (!app_init(app, &options)) return 1;
 
     SetTraceLogLevel(LOG_WARNING);
-    i32 width = options.window_width ? options.window_width : app->config.window_width;
-    i32 height = options.window_height ? options.window_height : app->config.window_height;
+    bool own_window = options.window.len > 0;
+    i32 config_width = own_window ? 1000 : app->config.window_width, config_height = own_window ? 860 : app->config.window_height;
+    i32 width = options.window_width ? options.window_width : config_width;
+    i32 height = options.window_height ? options.window_height : config_height;
+    String title = own_window ? string_format(SV_FMT " — Gifu", SV_ARG(app_tr(app, "report.deep_title", "Deep report"))) : string_from(SV("Gifu"));
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT);
-    InitWindow(width, height, "Gifu");
+    InitWindow(width, height, string_cstr(&title));
     if (!IsWindowReady()) {   // e.g. no 4x multisampling (virtual machines, software OpenGL, remote desktops)
         log_warn("cannot open a window with multisampling; trying without");
         SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
-        InitWindow(width, height, "Gifu");
+        InitWindow(width, height, string_cstr(&title));
     }
+    string_free(&title);
     if (!IsWindowReady()) {
         fprintf(stderr, "Gifu cannot open its window: OpenGL 3.3 is not available here (see the log above).\n");
         app_shutdown(app);
@@ -185,7 +202,7 @@ int main(int argc, char **argv) {
     // Start at a size that fits high-DPI monitors (config sizes are at 100%).
     Vector2 dpi = GetWindowScaleDPI();
     if (dpi.x > 1.01f && !options.window_width) {
-        i32 w = (i32)((f32)app->config.window_width * dpi.x), h = (i32)((f32)app->config.window_height * dpi.y);
+        i32 w = (i32)((f32)config_width * dpi.x), h = (i32)((f32)config_height * dpi.y);
         i32 monitor = GetCurrentMonitor();
         w = MIN(w, GetMonitorWidth(monitor) - 40);
         h = MIN(h, GetMonitorHeight(monitor) - 80);
@@ -226,7 +243,7 @@ int main(int argc, char **argv) {
             break;
         }
     }
-    if (!IsWindowFullscreen() && !options.screenshot.len) {
+    if (!IsWindowFullscreen() && !options.screenshot.len && !own_window) {
         Vector2 dpi_now = GetWindowScaleDPI();
         app->config.window_width = (i32)((f32)GetScreenWidth() / MAX(dpi_now.x, 1.0f));
         app->config.window_height = (i32)((f32)GetScreenHeight() / MAX(dpi_now.y, 1.0f));

@@ -33,6 +33,9 @@ typedef struct AppOptions {
     StringView press[128];        // --press CHORD@SECONDS[+WAIT]: keys injected for testing
     i32 press_count;
     StringView state_log;         // --state-log FILE: JSON lines around each injected key
+    // --window NAME: this run is one window of a running Gifu, started by it (app/window_link.h). It is a
+    // view: no engine, no file written, no settings saved.
+    StringView window;
     i32 run_command_count;
     StringView settings[16];      // "key=value" config overrides (--set)
     i32 setting_count;
@@ -199,6 +202,8 @@ typedef struct App {
     BoardSync *board_sync;
     BoardSyncState board_sync_state;
     struct LineChannel *area_picker;   // `gifu --select-area` helper while picking
+    struct WindowHost *report_window;  // the Deep report in a window of its own, while open (app/window_link.h)
+    struct WindowState *window_state;  // in such a window's process: what the main app is doing (NULL in the app)
     GameNode *sync_node;               // where sync left off (new moves go after it, wherever the user looks)
     const GameTree *sync_tree;         // ...in this tree
     ScreenRect desktop;                // every monitor (filled by the UI each frame)
@@ -247,6 +252,7 @@ bool app_open_sgf(App *app, StringView path);
 bool app_save_sgf(App *app, StringView path);
 MoveError app_play(App *app, Point point);
 void app_goto(App *app, GameNode *node);
+void app_view_set_game(App *app, GameTree *tree);   // a window's process: the game the main app sent (takes the tree)
 void app_restart_engine(App *app);
 // Stops every engine process (main, second, opponent, game analysis, rank); app_reload_engines restarts.
 void app_stop_engines(App *app);
