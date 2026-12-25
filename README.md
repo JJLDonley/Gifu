@@ -18,7 +18,7 @@ keymap, themes and engines.
    (Downloads use the system `curl`, which ships with Windows 10+ and Linux.)
    On Windows the CUDA build's row "NVIDIA libraries" also downloads cuBLAS, NVRTC and
    cuDNN from NVIDIA (1.6 GB) and puts them beside KataGo, which does not start without them.
-   **Your own engine**: Analysis → Custom engines… takes a name and the command that
+   **Your own engine**: Settings → Custom engines takes a name and the command that
    starts it, as typed in a terminal (`D:\KataGo\katago.exe gtp -model … -config …`, or any
    other GTP engine). Gifu starts it once to check what it is, then runs it exactly as
    written. For KataGo, a second command (`katago analysis …`) makes Analyse game use it too.

@@ -12,6 +12,7 @@
 ;;   (text KEY :placeholder "Text" [:secret] ...)
 ;;       :secret shows stars with a Show / Hide button beside the field (an address or key not to be read off the screen)
 ;;   (keymap)      the key bindings editor (Settings -> Keys)
+;;   (custom_engines)  the user's own engines: the list, and the form that adds one (Settings -> Custom engines)
 ;; Changes apply immediately (settings) or when the dialog's action runs.
 
 (form settings :tabs :title command.view.settings :fallback Settings
@@ -50,6 +51,9 @@
     ;; (text katago.remote_url :when "engine=katago-remote|engine2=katago-remote|ai.engine=katago-remote" :secret
     ;;       :placeholder "wss://..." :label settings.remote_url :fallback "Remote address")
     (number engine.max_processes :min 1 :max 4 :step 1 :format "%.0f" :label settings.max_processes :fallback "KataGo processes at once (GPU memory)"))
+  ;; Engines of the user's own, each a name and the command that starts it (<config_dir>/custom_engines.kv).
+  (section custom.title :fallback "Custom engines"
+    (custom_engines))
   ;; KataGo launch settings (-override-config); 0 keeps the value from the engine's .cfg file.
   (section settings.katago :fallback KataGo
     ;; Engine -> Download engines adds networks of other sizes (blocks).

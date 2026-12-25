@@ -191,7 +191,7 @@ static void update_footer(Ui *ui, void *user) {
     const ReleaseInfo *sel = selected_release(ui);
     bool working = busy(st);
     if (sel && sel->page_url.len && ui_button(ui, CLAY_ID("UpdatePage"), tr(ui, "update.page", "Release page"), BUTTON_NORMAL, false, true)) {
-        os_open_url(string_sv(&sel->page_url));
+        app_updates_open_page(app, string_sv(&sel->version));
     }
     bool offered = phase == UPDATER_AVAILABLE && sel && version_compare(string_sv(&sel->version), string_sv(&st->version)) == 0;
     if (offered && ui_button(ui, CLAY_ID("UpdateSkip"), tr(ui, "update.skip", "Skip this version"), BUTTON_NORMAL, false, true)) {
@@ -226,6 +226,7 @@ void update_dialog_poll(Ui *ui) {
     ui->app->update_dialog_request = false;
     if (ui->dialog == UI_DIALOG_UPDATE) return;
     string_free(&ui->app->update_selected);   // start from the offered version
+    if (ui_show_dialog_window(ui, UI_DIALOG_UPDATE)) return;   // as a window of its own
     ui->dialog = UI_DIALOG_UPDATE;
     ui->focus_id = 0;
     anim_set(&ui->anim, CLAY_ID("ModalDialog").id, 0.0f);

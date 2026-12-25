@@ -34,7 +34,12 @@ typedef struct WindowHost {
     String keymap;             // ... the changed keys ...
     bool keymap_sent;
     String state;              // ... what the app is doing ...
-    i64 console_seq;           // ... and the console's lines up to this one
+    i64 console_seq;           // ... the console's lines up to this one ...
+    String updates;            // ... the releases and an update's progress ...
+    String ui;                 // ... and what the app's interface is doing
+    bool ui_sent;
+    String tell;               // a word for the pop-up, not sent yet
+    f64 extra_time;
 } WindowHost;
 
 static WindowHost *host_find(const App *app, StringView name) {
@@ -62,6 +67,9 @@ static void host_free(App *app, WindowHost *host, StringView farewell) {
     string_free(&host->config);
     string_free(&host->keymap);
     string_free(&host->state);
+    string_free(&host->updates);
+    string_free(&host->ui);
+    string_free(&host->tell);
     free(host);
 }
 
@@ -70,6 +78,13 @@ bool app_window_open(const App *app, StringView name) { return host_find(app, na
 void app_window_close(App *app, StringView name) {
     WindowHost *h = host_find(app, name);
     if (h) host_free(app, h, SV("quit"));
+}
+
+void app_window_tell(App *app, StringView name, StringView text) {
+    WindowHost *h = host_find(app, name);
+    if (!h) return;
+    string_clear(&h->tell);
+    string_push(&h->tell, text);
 }
 
 void window_host_stop(App *app) {
@@ -121,6 +136,43 @@ static void host_send(WindowHost *h, const char *word, StringView payload, bool 
     string_free(&line);
 }
 
+// The releases and an update's progress, as a line: PHASE DONE TOTAL CAN_INSTALL COUNT, the fields (the
+// offered version, its notes, its page, the version being installed, the error), then each release (its
+// version, notes, page, and 1 for a pre-release).
+static void updates_write(const UpdaterStatus *s, String *out) {
+    string_pushf(out, "%d %lld %lld %d %td", (i32)s->phase, (long long)s->done, (long long)s->total, s->can_install, s->releases.len);
+    window_field_write(out, string_sv(&s->version));
+    window_field_write(out, string_sv(&s->notes));
+    window_field_write(out, string_sv(&s->page_url));
+    window_field_write(out, string_sv(&s->installing));
+    window_field_write(out, string_sv(&s->error));
+    vec_foreach(ReleaseInfo, r, &s->releases) {
+        window_field_write(out, string_sv(&r->version));
+        window_field_write(out, string_sv(&r->notes));
+        window_field_write(out, string_sv(&r->page_url));
+        string_push(out, r->prerelease ? SV(" 1") : SV(" 0"));
+    }
+}
+
+static bool updates_parse(StringView text, UpdaterStatus *out) {
+    *out = (UpdaterStatus){ 0 };
+    i64 phase = 0, done = 0, total = 0, can = 0, count = 0;
+    bool ok = sv_parse_i64(sv_chop_token(&text), &phase) && sv_parse_i64(sv_chop_token(&text), &done) && sv_parse_i64(sv_chop_token(&text), &total) &&
+              sv_parse_i64(sv_chop_token(&text), &can) && sv_parse_i64(sv_chop_token(&text), &count) && phase >= UPDATER_IDLE && phase <= UPDATER_FAILED &&
+              count >= 0 && count < 1000;
+    ok = ok && window_field_read(&text, &out->version) && window_field_read(&text, &out->notes) && window_field_read(&text, &out->page_url) &&
+         window_field_read(&text, &out->installing) && window_field_read(&text, &out->error);
+    for (i64 i = 0; ok && i < count; ++i) {
+        ReleaseInfo r = { 0 };
+        ok = window_field_read(&text, &r.version) && window_field_read(&text, &r.notes) && window_field_read(&text, &r.page_url);
+        r.prerelease = sv_eq(sv_chop_token(&text), SV("1"));
+        vec_push(&out->releases, r);
+    }
+    out->phase = (UpdaterPhase)phase, out->done = done, out->total = total, out->can_install = can != 0;
+    if (!ok) updater_status_free(out);
+    return ok;
+}
+
 // What a button of a pop-up does (window_client_call in app.c names them).
 static void host_call(App *app, StringView name, StringView args) {
     if (sv_eq(name, SV("apply_engine"))) {
@@ -134,13 +186,23 @@ static void host_call(App *app, StringView name, StringView args) {
         bool add = sv_eq(sv_chop_token(&args), SV("1"));
         KeyChord chord;
         if (command_find(&app->commands, command) && key_chord_parse(sv_trim(args), &chord)) app_keymap_bind(app, command, chord, add);
+    } else if (sv_eq(name, SV("update_channel"))) {
+        app_updates_set_channel(app, sv_eq(args, SV("prerelease")) ? UPDATE_CHANNEL_ALPHA : UPDATE_CHANNEL_STABLE);
+    } else if (sv_eq(name, SV("update_install"))) {
+        app_updates_install(app, args);
+    } else if (sv_eq(name, SV("update_page"))) {
+        app_updates_open_page(app, args);
+    } else if (sv_eq(name, SV("update_skip"))) {
+        app_updates_skip(app);
+    } else if (sv_eq(name, SV("update_restart"))) {
+        app_updates_restart(app);
     } else if (sv_eq(name, SV("console_send"))) {
         if (!engine_send_command(app->main.engine, args)) app_set_status(app, "The engine does not take typed commands (or none is running)");
     } else if (sv_eq(name, SV("console_capture"))) {
         console_set_capture_analysis(sv_eq(args, SV("1")));
     } else if (sv_eq(name, SV("console_clear"))) {
         console_clear();
-    } else {
+    } else if (!app->window_ui.call || !app->window_ui.call(app->window_ui.ui, name, args)) {   // (the interface's own)
         log_warn("window: no call '" SV_FMT "'", SV_ARG(name));
     }
 }
@@ -171,7 +233,16 @@ static void host_receive(App *app, WindowHost *h, StringView text) {
         h->seen = number;
         string_clear(&h->config);     // sent back with that number, also when nothing came of the change
     } else if (sv_eq(word, SV("call"))) {
+        // A pop-up's own calls carry its window's name in front ("setup_start"): no other window makes them.
+        static const char *const OWN[][2] = { { "update", "update" }, { "setup", "setup" }, { "custom", "settings" } };   // the calls' first word, the window
         StringView name = sv_chop_token(&text);
+        for (isize i = 0; i < countof(OWN); ++i) {
+            StringView own = sv(OWN[i][0]);
+            if (name.len > own.len && sv_starts_with(name, own) && name.data[own.len] == '_' && !sv_eq(sv(h->kind->name), sv(OWN[i][1]))) {
+                log_warn("window %s: not its call '" SV_FMT "'", h->kind->name, SV_ARG(name));
+                return;
+            }
+        }
         host_call(app, name, sv_trim(text));
     }
 }
@@ -209,6 +280,10 @@ void window_host_update(App *app) {
             continue;
         }
         if (!h->ready) continue;
+        if (h->tell.len) {
+            host_send(h, "tell", string_sv(&h->tell), false);
+            string_clear(&h->tell);
+        }
         // The settings and the changed keys: when they changed (looked at twice a second), and at once after a
         // change the window made.
         if (!h->config.len || now - h->config_time > 0.5) {
@@ -274,6 +349,29 @@ void window_host_update(App *app) {
             host_send(h, "state", string_sv(&state), false);
             string_clear(&h->state);
             string_push(&h->state, string_sv(&state));
+        }
+        // The releases and an update's progress, and what the interface is doing: when they changed (looked at
+        // four times a second).
+        if ((h->kind->updates || h->kind->ui) && now - h->extra_time >= 0.25) {
+            h->extra_time = now;
+            String text = { 0 };
+            if (h->kind->updates) {
+                updates_write(&app->update, &text);
+                if (!sv_eq(string_sv(&text), string_sv(&h->updates))) {
+                    host_send(h, "updates", string_sv(&text), false);
+                    string_clear(&h->updates);
+                    string_push(&h->updates, string_sv(&text));
+                }
+            } else if (app->window_ui.state) {
+                app->window_ui.state(app->window_ui.ui, h->kind, &text);
+                if (!h->ui_sent || !sv_eq(string_sv(&text), string_sv(&h->ui))) {
+                    host_send(h, "ui", string_sv(&text), false);
+                    string_clear(&h->ui);
+                    string_push(&h->ui, string_sv(&text));
+                    h->ui_sent = true;
+                }
+            }
+            string_free(&text);
         }
         // The console's lines: those the window does not have yet (a part of them a frame, after a long run).
         if (h->kind->console) {
@@ -427,6 +525,16 @@ static void client_apply(App *app, StringView text) {
     } else if (sv_eq(word, SV("state"))) {
         WindowState s;
         if (window_state_parse(text, &s)) g_client.state = s;
+    } else if (sv_eq(word, SV("updates"))) {
+        UpdaterStatus s;
+        if (updates_parse(text, &s)) {
+            updater_status_free(&app->update);
+            app->update = s;
+        }
+    } else if (sv_eq(word, SV("ui"))) {
+        if (app->window_ui.apply) app->window_ui.apply(app->window_ui.ui, text);
+    } else if (sv_eq(word, SV("tell"))) {
+        if (app->window_ui.tell) app->window_ui.tell(app->window_ui.ui, text);
     } else if (sv_eq(word, SV("line"))) {   // KIND TIME SOURCE TEXT
         i64 kind = 0;
         f64 time = 0;

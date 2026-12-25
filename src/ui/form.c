@@ -427,6 +427,20 @@ static void text_field(Ui *ui, const Sexpr *v, const ConfigField *f, u32 index) 
 // ---- Forms ----------------------------------------------------------------------------------------
 // (text KEY :secret ...) is the text field above with its text hidden.
 
+// The tab of a tabbed form that holds a field of this type (0 when there is none).
+i32 ui_form_tab_of(Ui *ui, const char *name, StringView type) {
+    i32 tab = 0;
+    const Sexpr *form = ui_form(ui, name);
+    for (const Sexpr *section = form ? sexpr_next_child(form, NULL) : NULL; section; section = sexpr_next_child(form, section)) {
+        if (!sexpr_is_list(section, "section")) continue;
+        for (const Sexpr *v = sexpr_next_child(section, NULL); v; v = sexpr_next_child(section, v)) {
+            if (sv_eq(sexpr_head(v), type)) return tab;
+        }
+        ++tab;
+    }
+    return 0;
+}
+
 const Sexpr *ui_form(Ui *ui, const char *name) {
     if (!ui->forms_root) return NULL;
     for (const Sexpr *f = ui->forms_root->first; f; f = f->next) {
@@ -526,6 +540,10 @@ static void form_section(Ui *ui, const Sexpr *section, u32 index, bool title) {
             }
             if (sv_eq(type, SV("keymap"))) {   // (keymap): the key bindings editor
                 keymap_field(ui);
+                continue;
+            }
+            if (sv_eq(type, SV("custom_engines"))) {   // (custom_engines): the user's own engines
+                custom_engines_field(ui);
                 continue;
             }
             if (!field_visible(ui, v)) continue;
@@ -775,7 +793,6 @@ void ui_dialogs(Ui *ui) {
         case UI_DIALOG_LAYOUT_EDITOR: layout_editor_dialog(ui); break;
         case UI_DIALOG_UPDATE: update_dialog(ui); break;
         case UI_DIALOG_CONSOLE: console_dialog(ui); break;
-        case UI_DIALOG_CUSTOM_ENGINES: custom_engines_dialog(ui); break;
         case UI_DIALOG_PROFILE: ui_modal_shell(ui, app_tr(ui->app, "profile.title", "My profile"), 940, profile_dialog_body, NULL, NULL); break;
     }
 }

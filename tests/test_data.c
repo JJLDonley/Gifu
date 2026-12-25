@@ -314,6 +314,7 @@ static void test_settings_keys(void) {
                     continue;
                 }
                 if (sexpr_is_list(f, "keymap")) continue;   // the key bindings editor: no settings key
+                if (sexpr_is_list(f, "custom_engines")) continue;   // the user's own engines: their own file
                 if (!config_field(k)) fprintf(stderr, "    forms.lisp:%d: unknown settings key '%.*s'\n", f->line, SV_ARG(k));
                 CHECK(config_field(k) != NULL);
             }

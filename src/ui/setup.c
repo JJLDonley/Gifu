@@ -2,6 +2,8 @@
 // SL network (app/installer.c does the work on a background thread).
 #include "ui/ui.h"
 
+#include "app/window_link.h"
+
 #include <math.h>
 #include <stdio.h>
 
@@ -92,7 +94,7 @@ static void setup_body(Ui *ui, void *user) {
     }
 
     // Progress / result.
-    if (ui->installer.started || st.finished) {
+    if (st.running || st.finished) {
         CLAY({ .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) }, .layoutDirection = CLAY_TOP_TO_BOTTOM,
                            .childGap = ui_u16(ui, 6), .padding = { 0, 0, ui_u16(ui, 6), 0 } } }) {
             Color color = st.failed ? c->danger : c->text;
@@ -118,25 +120,77 @@ static void setup_body(Ui *ui, void *user) {
     string_free(&dir);
 }
 
+// Starts the download. Installing KataGo overwrites katago.exe and its DLLs: the running engines must
+// exit first (Windows keeps a running program's files locked). They start again when the install ends,
+// whether it worked or not (engine_setup_poll).
+static void start_install(Ui *ui, bool engine, bool libraries, u32 networks, bool human) {
+    String args = string_format("%d %d %u %d", engine, libraries, networks, human);
+    bool asked = window_client_call(ui->app, "setup_start", string_sv(&args));   // a window of its own asks the app
+    string_free(&args);
+    if (asked || installer_state(&ui->installer).running || !(engine || libraries || networks || human)) return;
+    String dir = app_katago_dir(ui->app);
+    if (engine || libraries) app_stop_engines(ui->app);
+    installer_start(&ui->installer, string_sv(&dir), current_backend(ui), engine, libraries, networks, human);
+    ui->setup_reloaded = false;
+    string_free(&dir);
+}
+
 static void setup_footer(Ui *ui, void *user) {
     UNUSED(user);
     InstallState st = installer_state(&ui->installer);
     if (st.running) {
-        if (ui_button(ui, CLAY_ID("SetupCancel"), tr(ui, "label.cancel", "Cancel"), BUTTON_NORMAL, false, true)) installer_cancel(&ui->installer);
+        if (ui_button(ui, CLAY_ID("SetupCancel"), tr(ui, "label.cancel", "Cancel"), BUTTON_NORMAL, false, true) &&
+            !window_client_call(ui->app, "setup_cancel", SV(""))) {
+            installer_cancel(&ui->installer);
+        }
         return;   // (outside any CLAY body)
     }
     if (ui_button(ui, CLAY_ID("SetupClose"), tr(ui, "setup.close", "Close"), BUTTON_NORMAL, false, true)) ui_close_dialog(ui);
     bool any = ui->setup_engine || ui->setup_libraries || ui->setup_networks || ui->setup_human;
     if (ui_button(ui, CLAY_ID("SetupDownload"), tr(ui, "setup.download", "Download"), BUTTON_PRIMARY, false, any)) {
-        String dir = app_katago_dir(ui->app);
-        // Installing KataGo overwrites katago.exe and its DLLs: the running engines must
-        // exit first (Windows keeps a running program's files locked). They start again
-        // when the install ends, whether it worked or not (engine_setup_poll).
-        if (ui->setup_engine || ui->setup_libraries) app_stop_engines(ui->app);
-        installer_start(&ui->installer, string_sv(&dir), current_backend(ui), ui->setup_engine, ui->setup_libraries, ui->setup_networks, ui->setup_human);
-        ui->setup_reloaded = false;
-        string_free(&dir);
+        start_install(ui, ui->setup_engine, ui->setup_libraries, ui->setup_networks, ui->setup_human);
     }
+}
+
+// ---- The pop-up in a window of its own: the app downloads, the window shows how it goes ----
+
+// RUNNING FINISHED FAILED DONE TOTAL, then what is happening and the error.
+void engine_setup_state(Ui *ui, String *out) {
+    InstallState st = installer_state(&ui->installer);
+    string_pushf(out, "%d %d %d %lld %lld", st.running, st.finished, st.failed, (long long)st.done, (long long)st.total);
+    window_field_write(out, sv(st.label));
+    window_field_write(out, sv(st.error));
+}
+
+bool engine_setup_call(Ui *ui, StringView name, StringView args) {
+    if (sv_eq(name, SV("setup_cancel"))) {
+        if (installer_state(&ui->installer).running) installer_cancel(&ui->installer);
+        return true;
+    }
+    if (!sv_eq(name, SV("setup_start"))) return false;
+    i64 engine = 0, libraries = 0, networks = 0, human = 0;
+    if (sv_parse_i64(sv_chop_token(&args), &engine) && sv_parse_i64(sv_chop_token(&args), &libraries) && sv_parse_i64(sv_chop_token(&args), &networks) &&
+        sv_parse_i64(sv_chop_token(&args), &human) && networks >= 0 && networks <= 0xFFFF) {
+        start_install(ui, engine != 0, libraries != 0, (u32)networks, human != 0);
+    }
+    return true;
+}
+
+void engine_setup_apply(Ui *ui, StringView state) {
+    InstallState st = { 0 };
+    i64 running = 0, finished = 0, failed = 0, done = 0, total = 0;
+    String label = { 0 }, error = { 0 };
+    if (sv_parse_i64(sv_chop_token(&state), &running) && sv_parse_i64(sv_chop_token(&state), &finished) && sv_parse_i64(sv_chop_token(&state), &failed) &&
+        sv_parse_i64(sv_chop_token(&state), &done) && sv_parse_i64(sv_chop_token(&state), &total) && window_field_read(&state, &label) &&
+        window_field_read(&state, &error)) {
+        st.running = running != 0, st.finished = finished != 0, st.failed = failed != 0, st.done = done, st.total = total;
+        snprintf(st.label, sizeof(st.label), "%s", string_cstr(&label));
+        snprintf(st.error, sizeof(st.error), "%s", string_cstr(&error));
+        if (st.finished && !ui->installer.state.finished) ui->setup_init = false;   // look again at what is installed
+        ui->installer.state = st;   // (no install runs in this process: installer_state gives this back)
+    }
+    string_free(&label);
+    string_free(&error);
 }
 
 // Every frame (dialog open or not): once an install succeeds, reload the

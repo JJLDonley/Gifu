@@ -2,6 +2,8 @@
 // that need neither the app nor a window, so the tests reach them.
 #include "app/window_link.h"
 
+#include "base/codec.h"
+
 #include <stdlib.h>
 
 // ---- The lines (pure) ---------------------------------------------------------------------------------
@@ -14,6 +16,20 @@ void window_settings_changed(StringView before, StringView now, String *out) {
         string_push(out, line);
         string_push_char(out, '\n');
     }
+}
+
+void window_field_write(String *out, StringView value) {
+    string_push_char(out, ' ');
+    if (value.len) base64_encode(value, out);
+    else string_push_char(out, '-');
+}
+
+bool window_field_read(StringView *line, String *value) {
+    StringView word = sv_chop_token(line);
+    string_clear(value);
+    if (!word.len) return false;
+    if (sv_eq(word, SV("-"))) return true;
+    return base64_decode(word, value);
 }
 
 void window_path_write(const GameNode *node, String *out) {
@@ -77,12 +93,14 @@ bool window_command_allowed(StringView id) {
 }
 
 static const WindowKind KINDS[] = {
-    { "report", "report.deep_title", "Deep report", 1000, 860, true, false },
-    { "settings", "command.view.settings", "Settings", 640, 780, false, false },
-    { "new_game", "command.file.new", "New game", 560, 640, false, false },
-    { "game_info", "game_info.title", "Game info", 560, 600, false, false },
-    { "komi", "komi.title", "Komi", 400, 240, false, false },
-    { "console", "console.title", "Console", 1000, 640, false, true },
+    { .name = "report", "report.deep_title", "Deep report", 1000, 860, .game = true },
+    { .name = "settings", "command.view.settings", "Settings", 640, 780, .ui = true },   // (its Custom engines tab)
+    { .name = "new_game", "command.file.new", "New game", 560, 640 },
+    { .name = "game_info", "game_info.title", "Game info", 560, 600 },
+    { .name = "komi", "komi.title", "Komi", 400, 240 },
+    { .name = "console", "console.title", "Console", 1000, 640, .console = true },
+    { .name = "update", "update.title", "Updates", 600, 620, .updates = true },
+    { .name = "setup", "setup.title", "Engine setup", 640, 780, .ui = true },
 };
 
 const WindowKind *window_kind_find(StringView name) {

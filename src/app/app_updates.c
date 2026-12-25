@@ -5,6 +5,7 @@
 #include "platform/os.h"
 #include "base/version_info.h"
 #include "app/update.h"
+#include "app/window_link.h"
 
 #include <stdlib.h>
 #include <time.h>
@@ -59,21 +60,32 @@ void app_updates_check(App *app) {
 UpdateChannel app_updates_channel(const App *app) { return channel(app); }
 
 void app_updates_set_channel(App *app, UpdateChannel c) {
+    if (window_client_call(app, "update_channel", c == UPDATE_CHANNEL_ALPHA ? SV("prerelease") : SV("stable"))) return;   // a window of its own asks the app
     string_free(&app->config.updates_releases);
     app->config.updates_releases = string_from(c == UPDATE_CHANNEL_ALPHA ? SV("prerelease") : SV("stable"));
     app_updates_check(app);   // and look again on the new channel
 }
 
 void app_updates_install(App *app, StringView version) {
+    if (window_client_call(app, "update_install", version)) return;
     if (app->updater) updater_install(app->updater, version);
 }
 
+void app_updates_open_page(App *app, StringView version) {
+    if (window_client_call(app, "update_page", version)) return;
+    vec_foreach(ReleaseInfo, r, &app->update.releases) {   // (an address the releases list gave, no other)
+        if (sv_eq(string_sv(&r->version), version) && r->page_url.len) os_open_url(string_sv(&r->page_url));
+    }
+}
+
 void app_updates_skip(App *app) {
+    if (window_client_call(app, "update_skip", SV(""))) return;
     string_free(&app->config.updates_skip);
     app->config.updates_skip = string_from(string_sv(&app->update.version));
 }
 
 void app_updates_restart(App *app) {
+    if (window_client_call(app, "update_restart", SV(""))) return;
     if (!app->updater) return;
     String err = { 0 };
     if (updater_apply(app->updater, NULL, 0, &err)) {

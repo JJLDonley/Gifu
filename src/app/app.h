@@ -79,6 +79,18 @@ typedef struct EngineSlot {
     char human_requested_profile[40];   // ...at this human profile
 } EngineSlot;
 
+// The interface's part in the pop-ups' own windows (app/window_link.h), for the pop-ups whose state is the
+// interface's and not the app's (a download, an engine being checked): the app's side writes what such a
+// pop-up shows and does what its buttons ask; the window's side takes what the app sent.
+struct WindowKind;
+typedef struct WindowUi {
+    void *ui;
+    void (*state)(void *ui, const struct WindowKind *kind, String *out);   // the app: what that pop-up shows now
+    bool (*call)(void *ui, StringView name, StringView args);              // the app: a button of a pop-up; false: no such call
+    void (*apply)(void *ui, StringView state);                             // the window: what the app sent
+    void (*tell)(void *ui, StringView text);                               // the window: a word from the app ("tab 3")
+} WindowUi;
+
 typedef struct App {
     AppOptions options;
     String exe_dir;
@@ -207,6 +219,7 @@ typedef struct App {
     struct WindowHost *windows;        // the pop-ups that are open as windows of their own (app/window_link.h)
     u32 window_changes;                // counts the settings changes made in them: the app's own window follows (ui.c)
     char window_failed[24];            // a pop-up whose own window did not come up: ui.c opens it inside the app's window
+    WindowUi window_ui;                // the interface's part in those windows (set by ui_init)
     struct WindowState *window_state;  // in such a window's process: what the main app is doing (NULL in the app)
     GameNode *sync_node;               // where sync left off (new moves go after it, wherever the user looks)
     const GameTree *sync_tree;         // ...in this tree
@@ -344,6 +357,7 @@ UpdateChannel app_updates_channel(const App *app);           // from updates.rel
 void app_updates_set_channel(App *app, UpdateChannel channel);   // the user's choice; checks again
 void app_updates_restart(App *app);      // installs the downloaded version and quits
 void app_updates_skip(App *app);         // never offer this version again
+void app_updates_open_page(App *app, StringView version);   // that release's page, in the browser
 void app_updates_update(App *app);       // every frame
 // A newer version is waiting (found by the last check, not skipped, not yet installed):
 // Help -> Check for updates gets a "!" badge.

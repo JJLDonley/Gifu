@@ -123,6 +123,7 @@ static void cmd_zoom_out(void *c) {
 static const struct { UiDialog dialog; const char *window; } DIALOG_WINDOWS[] = {
     { UI_DIALOG_REPORT, "report" }, { UI_DIALOG_SETTINGS, "settings" }, { UI_DIALOG_NEW_GAME, "new_game" },
     { UI_DIALOG_GAME_INFO, "game_info" }, { UI_DIALOG_KOMI, "komi" }, { UI_DIALOG_CONSOLE, "console" },
+    { UI_DIALOG_UPDATE, "update" }, { UI_DIALOG_SETUP, "setup" },
 };
 static StringView dialog_window(UiDialog dialog) {
     for (isize i = 0; i < countof(DIALOG_WINDOWS); ++i) {
@@ -141,6 +142,16 @@ static bool dialog_shown(const Ui *ui, UiDialog dialog) {
     StringView window = dialog_window(dialog);
     return ui->dialog == dialog || (window.len && app_window_open(ui->app, window));
 }
+// As a window of its own (Settings: "Open pop-ups as separate windows"), where that pop-up can be one. A run
+// that saves a picture of the app's window and ends keeps its pop-ups in that picture.
+bool ui_show_dialog_window(Ui *ui, UiDialog dialog) {
+    App *app = ui->app;
+    StringView window = dialog_window(dialog);
+    if (!window.len) return false;
+    if (app_window_open(app, window)) return true;
+    bool pictured = app->options.screenshot.len && !app->options.window_screenshot.len;
+    return app->config.popup_windows && !pictured && ui->dialog != dialog && app_window_show(app, window);
+}
 static void open_dialog(Ui *ui, UiDialog dialog) {
     App *app = ui->app;
     StringView window = dialog_window(dialog);
@@ -148,10 +159,7 @@ static void open_dialog(Ui *ui, UiDialog dialog) {
         app_window_close(app, window);
         return;
     }
-    // As a window of its own (Settings: "Open pop-ups as separate windows"), where that pop-up can be one. A run
-    // that saves a picture of the app's window and ends keeps its pop-ups in that picture.
-    bool pictured = app->options.screenshot.len && !app->options.window_screenshot.len;
-    if (window.len && app->config.popup_windows && !pictured && ui->dialog != dialog && app_window_show(app, window)) return;
+    if (ui_show_dialog_window(ui, dialog)) return;
     ui->dialog = ui->dialog == dialog ? UI_DIALOG_NONE : dialog;
     ui->focus_id = 0;
     anim_set(&ui->anim, CLAY_ID("ModalDialog").id, 0.0f);   // replay the open animation
@@ -188,9 +196,18 @@ static void cmd_setup(void *c) {
     UI(c)->setup_init = false;   // re-check what is installed
     open_dialog(UI(c), UI_DIALOG_SETUP);
 }
+// Analysis -> Custom engines...: Settings, at its Custom engines tab (opened, or brought there when it is open).
 static void cmd_custom_engines(void *c) {
-    UI(c)->custom.loaded = false;   // read the list again
-    open_dialog(UI(c), UI_DIALOG_CUSTOM_ENGINES);
+    Ui *ui = UI(c);
+    i32 tab = ui_form_tab_of(ui, "settings", SV("custom_engines"));
+    ui->custom.loaded = false;   // read the list again
+    ui->form_tab = tab;
+    if (!dialog_shown(ui, UI_DIALOG_SETTINGS)) open_dialog(ui, UI_DIALOG_SETTINGS);
+    if (app_window_open(ui->app, SV("settings"))) {   // in a window of its own: that window goes to the tab
+        char text[32];
+        snprintf(text, sizeof(text), "tab %d", tab);
+        app_window_tell(ui->app, SV("settings"), sv(text));
+    }
 }
 static void cmd_branches(void *c) { UI(c)->app->config.show_branches = !UI(c)->app->config.show_branches; }
 static bool shows_branches(const void *c) { return ((const Ui *)c)->app->config.show_branches; }
@@ -232,6 +249,28 @@ static bool update_pending(const void *c) { return app_update_pending(((const Ui
 static void cmd_website(void *c) {
     UNUSED(c);
     os_open_url(SV("https://github.com/JJLDonley/Gifu"));
+}
+
+// The interface's part in the pop-ups' own windows (app/window_link.h WindowUi).
+static void window_ui_state(void *c, const WindowKind *kind, String *out) {
+    if (sv_eq(sv(kind->name), SV("setup"))) engine_setup_state(UI(c), out);
+    else if (sv_eq(sv(kind->name), SV("settings"))) custom_engines_state(UI(c), out);   // (its Custom engines tab)
+}
+static bool window_ui_call(void *c, StringView name, StringView args) {
+    return engine_setup_call(UI(c), name, args) || custom_engines_call(UI(c), name, args);
+}
+static void window_ui_apply(void *c, StringView state) {
+    if (UI(c)->dialog == UI_DIALOG_SETUP) engine_setup_apply(UI(c), state);
+    else if (UI(c)->dialog == UI_DIALOG_SETTINGS) custom_engines_apply(UI(c), state);
+}
+// "tab N": the tabbed pop-up in this window goes to that tab, and the window comes to the front.
+static void window_ui_tell(void *c, StringView text) {
+    i64 tab = 0;
+    if (sv_eq(sv_chop_token(&text), SV("tab")) && sv_parse_i64(sv_trim(text), &tab) && tab >= 0 && tab < 32) {
+        UI(c)->form_tab = (i32)tab;
+        UI(c)->custom.loaded = false;
+        SetWindowFocused();
+    }
 }
 
 static void register_ui_commands(Ui *ui) {
@@ -405,11 +444,13 @@ bool ui_init(Ui *ui, App *app) {
     vec_foreach(EngineProfile, p, &app->engine_profiles) any_engine |= engine_profile_available(p);
     if (!any_engine && !sv_eq(app->options.engine, SV("none")) && !app->options.window.len) ui->dialog = UI_DIALOG_SETUP;
     if (app->options.window.len) ui->dialog = window_dialog(app->options.window);   // a pop-up's own window: that pop-up
+    app->window_ui = (WindowUi){ ui, window_ui_state, window_ui_call, window_ui_apply, window_ui_tell };
     ui->console_follow = true;
     return true;
 }
 
 void ui_shutdown(Ui *ui) {
+    ui->app->window_ui = (WindowUi){ 0 };
     console_clear();   // the console's lines (View -> Console)
     for (i32 i = 0; i < (i32)countof(ui->number_fields); ++i) text_edit_free(&ui->number_fields[i].edit);
     theme_editor_cancel(ui);

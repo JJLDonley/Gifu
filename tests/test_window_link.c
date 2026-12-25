@@ -70,6 +70,35 @@ static void test_kinds(void) {
     CHECK(settings && !settings->game);
     CHECK(window_kind_find(SV("new_game")) && window_kind_find(SV("game_info")) && window_kind_find(SV("komi")));
     CHECK(!window_kind_find(SV("")) && !window_kind_find(SV("Report")) && !window_kind_find(SV("../report")));
+    const WindowKind *update = window_kind_find(SV("update")), *setup = window_kind_find(SV("setup"));
+    CHECK(update && update->updates && !update->ui && !update->game);
+    CHECK(setup && setup->ui && !setup->updates);
+    CHECK(settings->ui && !settings->updates);            // (its Custom engines tab)
+    CHECK(!window_kind_find(SV("custom")));               // no pop-up of its own: a tab of Settings
+    CHECK(window_kind_find(SV("console"))->console);
+}
+
+// Any text as one word of a line: spaces, line ends, other alphabets, nothing at all.
+static void test_fields(void) {
+    String line = { 0 }, value = { 0 };
+    string_push(&line, SV("3 1"));
+    window_field_write(&line, SV("C:\\Program Files\\KataGo\\katago.exe gtp -model \"a b.bin.gz\""));
+    window_field_write(&line, SV(""));
+    window_field_write(&line, SV("two\nlines 囲碁"));
+    CHECK(sv_find_char(string_sv(&line), '\n') < 0);
+    StringView rest = string_sv(&line);
+    CHECK_SV(sv_chop_token(&rest), SV("3"));
+    CHECK_SV(sv_chop_token(&rest), SV("1"));
+    CHECK(window_field_read(&rest, &value));
+    CHECK_SV(string_sv(&value), SV("C:\\Program Files\\KataGo\\katago.exe gtp -model \"a b.bin.gz\""));
+    CHECK(window_field_read(&rest, &value) && value.len == 0);
+    CHECK(window_field_read(&rest, &value));
+    CHECK_SV(string_sv(&value), SV("two\nlines 囲碁"));
+    CHECK(!window_field_read(&rest, &value));   // no word left
+    rest = SV("not*base64");
+    CHECK(!window_field_read(&rest, &value));
+    string_free(&line);
+    string_free(&value);
 }
 
 // The settings changed in a window go back to the app: the changed ones, each as its line.
@@ -91,4 +120,5 @@ void register_window_link_tests(void) {
     test_register("window_link/state", test_state);
     test_register("window_link/allowed", test_allowed);
     test_register("window_link/kinds", test_kinds);
+    test_register("window_link/fields", test_fields);
 }

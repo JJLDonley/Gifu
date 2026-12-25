@@ -16,6 +16,9 @@
 //     at PATH           the current move         call NAME ARGS     what a button of the pop-up does (window_link.c)
 //     state ...         what the app is doing    goto PATH          go to that move
 //     line KIND TIME BASE64 BASE64   a console line (its source, its text)
+//     updates ...       the releases and an update's progress (WindowKind.updates)
+//     ui ...            what the app's interface is doing (WindowKind.ui)
+//     tell ...          a word for the pop-up, once ("tab 3": go to that tab)
 //     quit              close
 //
 // N: the window numbers its changes, and the app sends with the settings the number of the last one it has
@@ -37,7 +40,10 @@ typedef struct WindowKind {
     i32 width, height;                // the window at 100 %
     bool game;                        // it shows the game: the app sends it the game and the current move
     bool console;                     // it shows the console: the app sends it the console's lines
+    bool updates;                     // it shows the releases and an update's progress: the app sends them
+    bool ui;                          // it shows what the app's interface is doing (a download, a check): WindowUi
 } WindowKind;
+
 const WindowKind *window_kind_find(StringView name);   // NULL: no such pop-up
 
 // What the app is doing, as the window shows it (progress lines, the Analyze game button).
@@ -63,10 +69,14 @@ bool window_command_allowed(StringView id);    // the commands a window may ask 
 // The changes made in a window: `before` and `now` are the settings' text (config_write_all); appends a
 // "key = value" line for each setting that differs.
 void window_settings_changed(StringView before, StringView now, String *out);
+// Any text as one word of a line: " " and the text in base64 ("-" for none) are appended; read back in order.
+void window_field_write(String *out, StringView value);
+NODISCARD bool window_field_read(StringView *line, String *value);   // `value` is replaced; false: no word left, or not one of these
 
 // ---- The main app -------------------------------------------------------------------------------------
 NODISCARD bool app_window_show(App *app, StringView name);   // opens that pop-up as a window; false: it cannot (see the status line)
 void app_window_close(App *app, StringView name);
+void app_window_tell(App *app, StringView name, StringView text);   // a word for that open window's pop-up (sent when it reads)
 bool app_window_open(const App *app, StringView name);
 void window_host_update(App *app);             // every frame
 void window_host_stop(App *app);               // closes every window

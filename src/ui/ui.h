@@ -50,7 +50,6 @@ typedef enum UiDialog {
     UI_DIALOG_UPDATE,
     UI_DIALOG_PROFILE,
     UI_DIALOG_CONSOLE,
-    UI_DIALOG_CUSTOM_ENGINES,
 } UiDialog;
 
 // Theme editor state (theme_editor.c): `edit` is the live copy ui->theme points to while open.
@@ -217,7 +216,7 @@ typedef struct Ui {
     bool setup_libraries;   // NVIDIA's libraries for the chosen build
     u32 setup_networks;   // network families to download (bit i: katago_family_at(i))
 
-    // Custom engines (custom_engines.c).
+    // Custom engines (custom_engines.c; a tab of Settings).
     struct {
         bool loaded;
         CustomEngineVec list;
@@ -230,6 +229,10 @@ typedef struct Ui {
         char log[200];                          // the checked program's latest log line
         char message[512];                      // how the last check or save went
         bool message_bad;
+        // With the pop-up in a window of its own (app/window_link.h) the app checks and saves:
+        u32 stored;                             // the app: counts the list's saves. The window: the count it has read the list for
+        bool away_form;                         // the app: the form's text came from the window
+        bool away_checking, away_analysis;      // the window: the app is checking (the whole-game command)
     } custom;
 
     // Comment editor state.
@@ -408,11 +411,22 @@ void ui_modal(Ui *ui, const Sexpr *form, f32 width, ModalSection footer, void *u
 void ui_modal_shell(Ui *ui, StringView title, f32 width, ModalSection body, ModalSection footer, void *user);
 void engine_setup_dialog(Ui *ui);   // setup.c
 void engine_setup_poll(Ui *ui);     // reload engines once an install finishes
+// The same pop-up in a window of its own (app/window_link.h WindowUi): what it shows, its buttons, and the
+// window's side taking what the app sent.
+void engine_setup_state(Ui *ui, String *out);
+bool engine_setup_call(Ui *ui, StringView name, StringView args);
+void engine_setup_apply(Ui *ui, StringView state);
 void update_dialog(Ui *ui);         // update_dialog.c
 void console_dialog(Ui *ui);        // console_dialog.c
-void custom_engines_dialog(Ui *ui);   // custom_engines.c
+void custom_engines_field(Ui *ui);    // custom_engines.c: Settings -> Custom engines
+i32 ui_form_tab_of(Ui *ui, const char *name, StringView type);   // form.c
 void custom_engines_poll(Ui *ui);     // every frame
 void custom_engines_shutdown(Ui *ui);
+void custom_engines_state(Ui *ui, String *out);   // (as engine_setup_state)
+bool custom_engines_call(Ui *ui, StringView name, StringView args);
+void custom_engines_apply(Ui *ui, StringView state);
+// Shows a pop-up as a window of its own where it can be one and the settings say so. False: it opens inside the app's window.
+bool ui_show_dialog_window(Ui *ui, UiDialog dialog);
 void panel_territory(Ui *ui);       // estimate_panels.c: territory estimate
 void panel_confidence(Ui *ui);      // secure / likely / unclaimed bar
 void panel_human_winrate(Ui *ui);   // the win chance for humans of a chosen strength
