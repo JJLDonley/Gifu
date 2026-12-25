@@ -237,6 +237,54 @@ static void clip_set(void *user, StringView text) {
 }
 static StringView clip_get(void *user) { return string_sv(&((Clip *)user)->text); }
 
+// One query out at a time: the next goes out when the one before is answered, the newest wins, a move
+// goes before a score before the analysis, and a query nobody answers is given up.
+static void test_one_at_a_time(void) {
+    KataGoJsonWire w = { 0 };
+    CHECK(katago_json_wire_next(&w) == KATAGO_JSON_NONE);   // nothing wanted
+    w.want[KATAGO_JSON_ANALYSIS] = true;
+    CHECK(katago_json_wire_next(&w) == KATAGO_JSON_ANALYSIS);
+    katago_json_wire_sent(&w, KATAGO_JSON_ANALYSIS, 100.0);
+    CHECK(sv_eq(sv(w.id), SV("a1")) && w.out == KATAGO_JSON_ANALYSIS && !w.want[KATAGO_JSON_ANALYSIS] && !w.stale);
+    // The user walks on three times while it is out: nothing is sent, the search is asked to stop once.
+    w.want[KATAGO_JSON_ANALYSIS] = true;
+    CHECK(katago_json_wire_next(&w) == KATAGO_JSON_NONE);
+    CHECK(katago_json_wire_drop(&w, 101.0));
+    CHECK(!katago_json_wire_drop(&w, 102.0) && !katago_json_wire_drop(&w, 103.0));
+    CHECK(w.stale && katago_json_wire_next(&w) == KATAGO_JSON_NONE);
+    // An answer during the search does not free it; the last one does, and one query (the newest position) follows.
+    katago_json_wire_answered(&w, false, 103.5);
+    CHECK(w.out == KATAGO_JSON_ANALYSIS && katago_json_wire_next(&w) == KATAGO_JSON_NONE);
+    katago_json_wire_answered(&w, true, 104.0);
+    CHECK(w.out == KATAGO_JSON_NONE && !w.stale && !w.id[0]);
+    CHECK(katago_json_wire_next(&w) == KATAGO_JSON_ANALYSIS);
+    katago_json_wire_sent(&w, KATAGO_JSON_ANALYSIS, 104.0);
+    CHECK(sv_eq(sv(w.id), SV("a2")) && katago_json_wire_next(&w) == KATAGO_JSON_NONE);
+    katago_json_wire_answered(&w, true, 105.0);
+    CHECK(katago_json_wire_next(&w) == KATAGO_JSON_NONE);   // answered, and nothing else was asked for
+
+    // A move before a score before the analysis.
+    w.want[KATAGO_JSON_ANALYSIS] = w.want[KATAGO_JSON_SCORE] = w.want[KATAGO_JSON_MOVE] = true;
+    CHECK(katago_json_wire_next(&w) == KATAGO_JSON_MOVE);
+    katago_json_wire_sent(&w, KATAGO_JSON_MOVE, 110.0);
+    CHECK(sv_eq(sv(w.id), SV("m3")));
+    katago_json_wire_answered(&w, true, 111.0);
+    CHECK(katago_json_wire_next(&w) == KATAGO_JSON_SCORE);
+    katago_json_wire_sent(&w, KATAGO_JSON_SCORE, 111.0);
+    CHECK(sv_eq(sv(w.id), SV("s4")));
+    katago_json_wire_answered(&w, true, 112.0);
+    CHECK(katago_json_wire_next(&w) == KATAGO_JSON_ANALYSIS);
+
+    // No answer: a wanted query is waited for two minutes, a dropped one ten seconds from when it was dropped.
+    katago_json_wire_sent(&w, KATAGO_JSON_ANALYSIS, 200.0);
+    CHECK(!katago_json_wire_overdue(&w, 319.0) && katago_json_wire_overdue(&w, 321.0));
+    CHECK(katago_json_wire_drop(&w, 250.0));
+    CHECK(!katago_json_wire_overdue(&w, 259.0) && katago_json_wire_overdue(&w, 261.0));
+    katago_json_wire_answered(&w, true, 261.0);
+    CHECK(!katago_json_wire_overdue(&w, 999.0));   // nothing is out
+    CHECK(!katago_json_wire_drop(&w, 999.0));
+}
+
 static void test_masked_edit(void) {
     Clip clip = { 0 };
     TextEditHost host = { &clip, clip_vertical, clip_bounds, clip_set, clip_get };
@@ -268,5 +316,6 @@ void register_remote_tests(void) {
     test_register("remote/engine_query", test_json_engine_query);
     test_register("remote/engine_answer", test_json_engine_answer);
     test_register("remote/game_query", test_remote_game_query);
+    test_register("remote/one_at_a_time", test_one_at_a_time);
     test_register("remote/masked_edit", test_masked_edit);
 }

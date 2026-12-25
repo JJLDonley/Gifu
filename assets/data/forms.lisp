@@ -46,10 +46,8 @@
   (section settings.engine :fallback Engine
     (choice engine :source engines :dropdown :label settings.engine_profile :fallback "Engine profile")
     (choice engine2 :source engines :dropdown :label settings.engine2 :fallback "Second engine (compare / matches)")
-    ;; KataGo · Remote is not offered for now (engines.kv says why): its address field is off with it,
-    ;; so a setting saved while it was offered cannot bring the field back.
-    ;; (text katago.remote_url :when "engine=katago-remote|engine2=katago-remote|ai.engine=katago-remote" :secret
-    ;;       :placeholder "wss://..." :label settings.remote_url :fallback "Remote address")
+    (text katago.remote_url :when "engine=katago-remote|engine2=katago-remote|ai.engine=katago-remote" :secret
+          :placeholder "wss://..." :label settings.remote_url :fallback "Remote address")
     (number engine.max_processes :min 1 :max 4 :step 1 :format "%.0f" :label settings.max_processes :fallback "KataGo processes at once (GPU memory)"))
   ;; Engines of the user's own, each a name and the command that starts it (<config_dir>/custom_engines.kv).
   (section custom.title :fallback "Custom engines"

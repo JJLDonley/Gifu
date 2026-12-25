@@ -34,19 +34,18 @@ typedef struct KataGoJsonEngine {
     PositionSpec *position;
     bool has_position;
 
-    i32 serial;                 // query ids: a<n> analysis, m<n> move, s<n> score
+    KataGoJsonWire wire;        // one query out at a time
     bool analyzing;
     AnalysisRequest request;
-    char analysis_id[24];       // "" = no analysis query is out
     AnalysisSnapshot snapshot;
+    PositionSpec *out_position; // the position the analysis that is out is for
 
     bool thinking;
     MoveRequest move;
     PositionSpec *move_position;   // the position the move is for (the user may walk on while the engine thinks)
-    char move_id[24];
 
-    char score_id[24];
-    u64 score_position;
+    PositionSpec *score_position;  // the position the score is for
+    u64 score_position_id;
 
     String text;   // owns the text of the last event
 } KataGoJsonEngine;
@@ -200,36 +199,75 @@ static void send(KataGoJsonEngine *k, StringView line) {
     if (k->channel) line_channel_send(k->channel, line);
 }
 
-static void terminate(KataGoJsonEngine *k, char *id) {
-    if (!id[0]) return;
-    String q = string_format("{\"id\":\"stop\",\"action\":\"terminate\",\"terminateId\":\"%s\"}", id);
-    send(k, string_sv(&q));
-    string_free(&q);
-    id[0] = 0;
+// ---- One query at a time ---------------------------------------------------------
+
+KataGoJsonKind katago_json_wire_next(const KataGoJsonWire *w) {
+    if (w->out != KATAGO_JSON_NONE) return KATAGO_JSON_NONE;
+    if (w->want[KATAGO_JSON_MOVE]) return KATAGO_JSON_MOVE;
+    if (w->want[KATAGO_JSON_SCORE]) return KATAGO_JSON_SCORE;
+    return w->want[KATAGO_JSON_ANALYSIS] ? KATAGO_JSON_ANALYSIS : KATAGO_JSON_NONE;
 }
 
-static void send_analysis(KataGoJsonEngine *k) {
-    terminate(k, k->analysis_id);
-    if (!k->has_position || k->status != ENGINE_STATUS_READY) return;
-    snprintf(k->analysis_id, sizeof(k->analysis_id), "a%d", ++k->serial);
-    KataGoJsonQuery query = {
-        .id = sv(k->analysis_id), .max_visits = k->max_visits, .report_every = MAX(k->request.interval_centiseconds, 10) / 100.0,
-        .ownership = k->request.include_ownership, .region = k->request.region,
-    };
-    String q = katago_json_query(k->position, &query);
+void katago_json_wire_sent(KataGoJsonWire *w, KataGoJsonKind kind, f64 now) {
+    static const char LETTER[KATAGO_JSON_KINDS] = { '?', 'a', 'm', 's' };
+    w->out = kind;
+    w->want[kind] = false;
+    w->stale = false;
+    w->heard = now;
+    snprintf(w->id, sizeof(w->id), "%c%d", LETTER[kind], ++w->serial);
+}
+
+bool katago_json_wire_drop(KataGoJsonWire *w, f64 now) {
+    if (w->out == KATAGO_JSON_NONE || w->stale) return false;
+    w->stale = true;
+    w->heard = now;   // (waited for from now)
+    return true;
+}
+
+void katago_json_wire_answered(KataGoJsonWire *w, bool last, f64 now) {
+    w->heard = now;
+    if (last) w->out = KATAGO_JSON_NONE, w->id[0] = 0, w->stale = false;
+}
+
+bool katago_json_wire_overdue(const KataGoJsonWire *w, f64 now) {
+    return w->out != KATAGO_JSON_NONE && now - w->heard > (w->stale ? 10.0 : 120.0);
+}
+
+// The query that is out is not wanted any more: asked to stop, and waited for.
+static void drop_out(KataGoJsonEngine *k, KataGoJsonKind kind) {
+    if (k->wire.out != kind || !katago_json_wire_drop(&k->wire, os_time_seconds())) return;
+    String q = string_format("{\"id\":\"stop\",\"action\":\"terminate\",\"terminateId\":\"%s\"}", k->wire.id);
     send(k, string_sv(&q));
     string_free(&q);
 }
 
-static void send_move(KataGoJsonEngine *k) {
-    if (k->status != ENGINE_STATUS_READY) return;
-    snprintf(k->move_id, sizeof(k->move_id), "m%d", ++k->serial);
-    i32 visits = k->move.max_visits > 0 ? k->move.max_visits : k->move_visits;
-    KataGoJsonQuery query = {
-        .id = sv(k->move_id), .max_visits = MIN(visits, k->max_visits), .report_every = MAX(k->request.interval_centiseconds, 10) / 100.0,
-        .ownership = k->request.include_ownership, .max_time = k->move.seconds,
-    };
-    String q = katago_json_query(k->move_position, &query);
+// Sends what is wanted next, when no query is out.
+static void launch(KataGoJsonEngine *k) {
+    if (k->status != ENGINE_STATUS_READY || !k->channel) return;
+    KataGoJsonWire *w = &k->wire;
+    if (!k->thinking) w->want[KATAGO_JSON_MOVE] = false;
+    if (!k->analyzing || k->thinking || !k->has_position) w->want[KATAGO_JSON_ANALYSIS] = false;
+    KataGoJsonKind kind = katago_json_wire_next(w);
+    if (kind == KATAGO_JSON_NONE) return;
+    katago_json_wire_sent(w, kind, os_time_seconds());
+    f64 every = MAX(k->request.interval_centiseconds, 10) / 100.0;
+    KataGoJsonQuery query = { .id = sv(w->id) };
+    const PositionSpec *position = NULL;
+    if (kind == KATAGO_JSON_MOVE) {
+        i32 visits = k->move.max_visits > 0 ? k->move.max_visits : k->move_visits;
+        query.max_visits = MIN(visits, k->max_visits), query.report_every = every, query.ownership = k->request.include_ownership;
+        query.max_time = k->move.seconds;
+        position = k->move_position;
+    } else if (kind == KATAGO_JSON_SCORE) {
+        query.max_visits = MIN(200, k->max_visits);
+        position = k->score_position;
+    } else {
+        query.max_visits = k->max_visits, query.report_every = every, query.ownership = k->request.include_ownership;
+        query.region = k->request.region;
+        memcpy(k->out_position, k->position, sizeof(PositionSpec));
+        position = k->out_position;
+    }
+    String q = katago_json_query(position, &query);
     send(k, string_sv(&q));
     string_free(&q);
 }
@@ -241,60 +279,72 @@ static EngineStatus kj_status(const Engine *e) { return as_json_const(e)->status
 static bool kj_is_analyzing(const Engine *e) { return as_json_const(e)->analyzing; }
 static bool kj_is_thinking(const Engine *e) { return as_json_const(e)->thinking; }
 
+// The rules' name is kept in the query only, and a spec's rules point into the caller's text: a copy of the
+// few known names outlives it.
+static StringView known_rules(StringView name) {
+    static const char *const RULES[] = { "chinese", "japanese", "korean", "aga", "tromp-taylor", "new-zealand", "stone-scoring",
+                                         "chinese-ogs", "chinese-kgs", "bga", "aga-button" };
+    for (isize i = 0; i < countof(RULES); ++i) {
+        if (sv_eq_nocase(name, sv(RULES[i]))) return sv(RULES[i]);
+    }
+    return SV("chinese");
+}
+
 static void kj_set_position(Engine *e, const PositionSpec *pos) {
     KataGoJsonEngine *k = as_json(e);
     if (k->has_position && pos->id == k->position->id) return;
     memcpy(k->position, pos, sizeof(PositionSpec));
-    // The spec's rules point into the caller's text: the name is kept in the query only, so a
-    // copy of the few known names is enough to outlive it.
-    static const char *const RULES[] = { "chinese", "japanese", "korean", "aga", "tromp-taylor", "new-zealand", "stone-scoring",
-                                         "chinese-ogs", "chinese-kgs", "bga", "aga-button" };
-    StringView rules = SV("chinese");
-    for (isize i = 0; i < countof(RULES); ++i) {
-        if (sv_eq_nocase(pos->rules, sv(RULES[i]))) rules = sv(RULES[i]);
-    }
-    k->position->rules = rules;
+    k->position->rules = known_rules(pos->rules);
     k->has_position = true;
     memset(&k->snapshot, 0, sizeof(k->snapshot));
     k->snapshot.position_id = pos->id;
     k->snapshot.to_play = pos->to_play;
-    if (k->analyzing && !k->thinking) send_analysis(k);
+    if (k->analyzing && !k->thinking) {   // the search of the position before is not wanted any more
+        drop_out(k, KATAGO_JSON_ANALYSIS);
+        k->wire.want[KATAGO_JSON_ANALYSIS] = true;
+        launch(k);
+    }
 }
 
 static void kj_start_analysis(Engine *e, const AnalysisRequest *request) {
     KataGoJsonEngine *k = as_json(e);
     k->request = *request;
     k->analyzing = true;
-    if (!k->thinking) send_analysis(k);
+    if (k->thinking) return;
+    drop_out(k, KATAGO_JSON_ANALYSIS);   // (asked again with other settings)
+    k->wire.want[KATAGO_JSON_ANALYSIS] = true;
+    launch(k);
 }
 
 static void kj_stop_analysis(Engine *e) {
     KataGoJsonEngine *k = as_json(e);
     if (!k->analyzing) return;
     k->analyzing = false;
-    terminate(k, k->analysis_id);
+    k->wire.want[KATAGO_JSON_ANALYSIS] = false;
+    drop_out(k, KATAGO_JSON_ANALYSIS);
 }
 
 static void kj_request_move(Engine *e, const MoveRequest *request) {
     KataGoJsonEngine *k = as_json(e);
     if (k->thinking || !k->has_position) return;
-    terminate(k, k->analysis_id);   // the whole search goes to the move
+    drop_out(k, KATAGO_JSON_ANALYSIS);   // the whole search goes to the move
     k->move = *request;
     memcpy(k->move_position, k->position, sizeof(PositionSpec));
     k->thinking = true;
-    send_move(k);
+    k->wire.want[KATAGO_JSON_MOVE] = true;
+    launch(k);
 }
 
 static void kj_request_score(Engine *e, u64 position_id) {
     KataGoJsonEngine *k = as_json(e);
     if (!k->has_position || k->status != ENGINE_STATUS_READY) return;
-    terminate(k, k->score_id);
-    snprintf(k->score_id, sizeof(k->score_id), "s%d", ++k->serial);
-    k->score_position = position_id;
-    KataGoJsonQuery query = { .id = sv(k->score_id), .max_visits = MIN(200, k->max_visits) };
-    String q = katago_json_query(k->position, &query);
-    send(k, string_sv(&q));
-    string_free(&q);
+    drop_out(k, KATAGO_JSON_SCORE);      // an older estimate
+    drop_out(k, KATAGO_JSON_ANALYSIS);   // the estimate first: the analysis goes on after it
+    if (k->analyzing && !k->thinking) k->wire.want[KATAGO_JSON_ANALYSIS] = true;
+    memcpy(k->score_position, k->position, sizeof(PositionSpec));
+    k->score_position_id = position_id;
+    k->wire.want[KATAGO_JSON_SCORE] = true;
+    launch(k);
 }
 
 static bool event_text(KataGoJsonEngine *k, EngineEvent *out, EngineEventKind kind, StringView text) {
@@ -307,8 +357,10 @@ static bool event_text(KataGoJsonEngine *k, EngineEvent *out, EngineEventKind ki
 static bool became_ready(KataGoJsonEngine *k, EngineEvent *out, StringView text) {
     k->status = ENGINE_STATUS_READY;
     k->was_connected = true;
-    if (k->thinking) send_move(k);   // a move asked for before the connection dropped
-    else if (k->analyzing) send_analysis(k);
+    // What was asked for before the connection was there (or before it dropped) goes out now.
+    k->wire.want[KATAGO_JSON_MOVE] = k->thinking;
+    k->wire.want[KATAGO_JSON_ANALYSIS] = k->analyzing && !k->thinking;
+    launch(k);
     return event_text(k, out, ENGINE_EVENT_STATUS, text);
 }
 
@@ -320,55 +372,86 @@ static bool on_answer(KataGoJsonEngine *k, StringView line, EngineEvent *out) {
     JsonValue root = json_root(&doc);
     StringView id = json_string(json_get(root, "id"), SV(""));
     bool event = false;
+    f64 now = os_time_seconds();
     k->retries = 0;   // the connection carries answers
+    KataGoJsonWire *w = &k->wire;
+    bool ours = id.len && w->out != KATAGO_JSON_NONE && sv_eq(id, sv(w->id));
+    KataGoJsonKind kind = w->out;
+    bool wanted = ours && !w->stale;
     if (sv_eq(id, SV("version"))) {
         if (k->status == ENGINE_STATUS_STARTING) event = became_ready(k, out, json_string(json_get(root, "version"), SV("")));
+    } else if (sv_eq(id, SV("stop"))) {
+        // (the answer to a request to stop a search; a server that does not know the request says so: neither matters)
     } else if (json_exists(json_get(root, "error"))) {
         StringView error = json_string(json_get(root, "error"), SV("the engine refused a query"));
-        if (k->thinking && sv_eq(id, sv(k->move_id))) k->thinking = false, k->move_id[0] = 0;
-        if (sv_eq(id, sv(k->analysis_id))) k->analysis_id[0] = 0;
-        if (sv_eq(id, sv(k->score_id))) k->score_id[0] = 0;
-        event = event_text(k, out, ENGINE_EVENT_ERROR, error);
+        if (ours) {
+            if (wanted && kind == KATAGO_JSON_MOVE) k->thinking = false;
+            katago_json_wire_answered(w, true, now);
+        }
+        if (!ours || wanted) event = event_text(k, out, ENGINE_EVENT_ERROR, error);   // (a query that was dropped: of no interest)
+        launch(k);
     } else if (json_exists(json_get(root, "warning"))) {
         event = event_text(k, out, ENGINE_EVENT_LOG, json_string(json_get(root, "warning"), SV("")));
-    } else if (id.len && (sv_eq(id, sv(k->analysis_id)) || sv_eq(id, sv(k->move_id)))) {
-        bool is_move = sv_eq(id, sv(k->move_id)), during = false;
-        const PositionSpec *p = is_move ? k->move_position : k->position;
-        k->snapshot.position_id = p->id;
-        if (parse_root(root, p->width, p->height, p->to_play, k->request.max_candidates, &k->snapshot, &during)) {
-            if (is_move && !during) {
-                k->thinking = false;
-                k->move_id[0] = 0;
-                Move move = { k->move.color, k->snapshot.candidate_count > 0 ? k->snapshot.candidates[0].move : POINT_PASS };
-                char coord[8];
-                point_to_gtp(move.point, p->width, p->height, coord);
-                event_text(k, out, ENGINE_EVENT_MOVE, sv(coord));
-                out->move = move;
-                out->position_id = k->move.position_id;
-            } else {
-                if (!during && !is_move) k->analysis_id[0] = 0;   // searched to the limit: nothing left to stop
-                *out = (EngineEvent){ .kind = ENGINE_EVENT_ANALYSIS, .status = k->status, .analysis = &k->snapshot };
+    } else if (ours) {
+        bool during = json_bool(json_get(root, "isDuringSearch"), false);
+        if (!wanted) {   // dropped: only its end matters
+        } else if (kind == KATAGO_JSON_SCORE) {
+            if (!during && json_exists(json_get(root, "rootInfo"))) {
+                // An estimate, not a count: KataGo's expected lead for Black, to the half point.
+                f64 lead = round(json_number(json_path(root, "rootInfo.scoreLead"), 0.0) * 2.0) / 2.0;
+                char text[24];
+                if (lead == 0) snprintf(text, sizeof(text), "0");
+                else snprintf(text, sizeof(text), "%c+%.1f", lead > 0 ? 'B' : 'W', fabs(lead));
+                event_text(k, out, ENGINE_EVENT_SCORE, sv(text));
+                out->position_id = k->score_position_id;
+                event = true;
             }
-            event = true;
-        } else if (is_move && json_bool(json_get(root, "noResults"), false)) {
-            k->thinking = false;
-            k->move_id[0] = 0;
-            event = event_text(k, out, ENGINE_EVENT_ERROR, SV("the engine gave no move"));
+        } else {
+            bool is_move = kind == KATAGO_JSON_MOVE;
+            const PositionSpec *p = is_move ? k->move_position : k->out_position;
+            k->snapshot.position_id = p->id;
+            if (parse_root(root, p->width, p->height, p->to_play, k->request.max_candidates, &k->snapshot, &during)) {
+                if (is_move && !during) {
+                    k->thinking = false;
+                    Move move = { k->move.color, k->snapshot.candidate_count > 0 ? k->snapshot.candidates[0].move : POINT_PASS };
+                    char coord[8];
+                    point_to_gtp(move.point, p->width, p->height, coord);
+                    event_text(k, out, ENGINE_EVENT_MOVE, sv(coord));
+                    out->move = move;
+                    out->position_id = k->move.position_id;
+                } else {
+                    *out = (EngineEvent){ .kind = ENGINE_EVENT_ANALYSIS, .status = k->status, .analysis = &k->snapshot };
+                }
+                event = true;
+            } else if (is_move && !during) {   // (a search that was stopped before it began says noResults)
+                k->thinking = false;
+                event = event_text(k, out, ENGINE_EVENT_ERROR, SV("the engine gave no move"));
+            }
         }
-    } else if (id.len && sv_eq(id, sv(k->score_id))) {
-        if (!json_bool(json_get(root, "isDuringSearch"), false) && json_exists(json_get(root, "rootInfo"))) {
-            // An estimate, not a count: KataGo's expected lead for Black, to the half point.
-            f64 lead = round(json_number(json_path(root, "rootInfo.scoreLead"), 0.0) * 2.0) / 2.0;
-            char text[24];
-            if (lead == 0) snprintf(text, sizeof(text), "0");
-            else snprintf(text, sizeof(text), "%c+%.1f", lead > 0 ? 'B' : 'W', fabs(lead));
-            k->score_id[0] = 0;
-            event_text(k, out, ENGINE_EVENT_SCORE, sv(text));
-            out->position_id = k->score_position;
-            event = true;
-        }
+        katago_json_wire_answered(w, !during, now);
+        if (!during) launch(k);   // the next position, if one waits
     }
     json_free(&doc);
+    return event;
+}
+
+// A query that was not answered in time is given up: the next one goes out. A wanted analysis is asked
+// again; a move that never came is an error.
+static bool give_up_overdue(KataGoJsonEngine *k, EngineEvent *out) {
+    KataGoJsonWire *w = &k->wire;
+    f64 now = os_time_seconds();
+    if (!katago_json_wire_overdue(w, now)) return false;
+    KataGoJsonKind kind = w->out;
+    bool wanted = !w->stale, event = false;
+    log_warn("%s: no answer to query %s%s", string_cstr(&k->name), w->id, wanted ? "" : " (dropped)");
+    katago_json_wire_answered(w, true, now);
+    if (wanted && kind == KATAGO_JSON_MOVE) {
+        k->thinking = false;
+        event = event_text(k, out, ENGINE_EVENT_ERROR, SV("the engine gave no move"));
+    } else if (wanted && kind == KATAGO_JSON_ANALYSIS) {
+        w->want[KATAGO_JSON_ANALYSIS] = true;
+    }
+    launch(k);
     return event;
 }
 
@@ -389,6 +472,7 @@ static bool kj_poll(Engine *e, EngineEvent *out) {
         }
         return false;
     }
+    if (give_up_overdue(k, out)) return true;
     Line line;
     while (line_channel_poll(k->channel, &line)) {
         bool event = false;
@@ -403,7 +487,8 @@ static bool kj_poll(Engine *e, EngineEvent *out) {
         } else if (line.kind == LINE_EXITED) {
             line_channel_stop(k->channel, SV(""));
             k->channel = NULL;
-            k->analysis_id[0] = k->score_id[0] = 0;
+            k->wire.out = KATAGO_JSON_NONE, k->wire.id[0] = 0, k->wire.stale = false;   // what was out is lost with the connection
+            k->wire.want[KATAGO_JSON_SCORE] = false;
             if (k->remote && k->was_connected && k->retries < RECONNECTS) {
                 k->retries++;
                 k->status = ENGINE_STATUS_STARTING;
@@ -440,6 +525,8 @@ static void kj_destroy(Engine *e) {
     string_free(&k->last_error);
     free(k->position);
     free(k->move_position);
+    free(k->out_position);
+    free(k->score_position);
     free(k);
 }
 
@@ -475,7 +562,9 @@ Engine *katago_json_engine_create(const KataGoJsonSettings *s, String *error) {
     k->move_visits = MAX(s->move_visits, 1);
     k->position = calloc(1, sizeof(PositionSpec));
     k->move_position = calloc(1, sizeof(PositionSpec));
-    if (!k->position || !k->move_position) abort();
+    k->out_position = calloc(1, sizeof(PositionSpec));
+    k->score_position = calloc(1, sizeof(PositionSpec));
+    if (!k->position || !k->move_position || !k->out_position || !k->score_position) abort();
     k->status = ENGINE_STATUS_STARTING;
     if (!start_channel(k, error)) {
         kj_destroy(&k->base);
