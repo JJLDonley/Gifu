@@ -26,12 +26,16 @@ katago-cpu.human_model = ${root}/katago/networks/human
 
 # KataGo on another machine, reached over a WebSocket that speaks KataGo's analysis protocol
 # (the address is Settings -> Engine; it is the user's own and may hold a key). The program is
-# Gifu itself, run as the helper that holds the connection. It analyses, plays and analyses
-# whole games; the human network and the Deep report need a KataGo on this computer.
-katago-remote.name = KataGo · Remote
-katago-remote.kind = katago-remote
-katago-remote.device = gpu
-katago-remote.program = ${exe_dir}/gifu${exe}
+# Gifu itself, run as the helper that holds the connection.
+#
+# NOT OFFERED FOR NOW (2026-12-25): the profile is switched off, so no engine list shows it and
+# the Remote address field stays hidden. It cannot make the game review, and it is slow to show
+# moves on some machines. A setting that still names it falls back to the first installed KataGo.
+# To offer it again, take the "# " off the four lines below.
+# katago-remote.name = KataGo · Remote
+# katago-remote.kind = katago-remote
+# katago-remote.device = gpu
+# katago-remote.program = ${exe_dir}/gifu${exe}
 
 # human_model is loaded when the network is installed (Human moves overlay, rank
 # estimate) without changing KataGo's own search. The Human style profile also
