@@ -53,7 +53,8 @@ elseif(APPLE)
     # GLFW's Cocoa backend is Objective-C: rglfw.c pulls in the .m files.
     target_compile_definitions(raylib PRIVATE _GLFW_COCOA GL_SILENCE_DEPRECATION)
     set_source_files_properties(${RAYLIB_SRC}/rglfw.c PROPERTIES COMPILE_OPTIONS "-x;objective-c")
-    target_link_libraries(raylib PUBLIC "-framework Cocoa" "-framework IOKit" "-framework CoreVideo" "-framework OpenGL" "-framework CoreFoundation" "-framework QuartzCore")
+    target_link_libraries(raylib PUBLIC "-framework Cocoa" "-framework IOKit" "-framework CoreVideo" "-framework OpenGL" "-framework CoreFoundation" "-framework QuartzCore"
+                          "-framework CoreAudio" "-framework AudioToolbox")   # (raudio.c: the board's sounds)
 else()
     target_compile_definitions(raylib PRIVATE _GLFW_X11 _GNU_SOURCE)
     target_link_libraries(raylib PUBLIC X11 m dl pthread)
